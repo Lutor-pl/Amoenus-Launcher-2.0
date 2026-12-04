@@ -368,19 +368,8 @@ class PlexEngine(private val context: Context) {
 
     /**
      * Öffnet die Seite des Titels auf dem eigenen Server in der Plex-App; dort drückt man selbst Abspielen.
-     * Serien öffnen eine Folge (nächste ungesehene oder S1 F1), wie im Plex Launcher.
+     * Serien öffnen eine Folge (nächste ungesehene oder S1 F1), bei Weiterschauen genau die angefangene Folge.
      */
-    /**
-     * Link, mit dem die Plex-App den Titel sofort abspielt (bei Weiterschauen an der gemerkten Stelle),
-     * statt nur die Infoseite zu öffnen. Ohne Server-Kennung oder ratingKey: null (dann Infoseite).
-     */
-    fun playLink(item: PlexMediaItem): String? {
-        val id = machineIdentifier?.takeIf { it.isNotEmpty() } ?: return null
-        val rk = (if (item.isShow) item.openEpisodeRatingKey ?: item.ratingKey else item.ratingKey)?.takeIf { it.isNotEmpty() } ?: return null
-        val offset = item.viewOffset?.takeIf { it > 0 }?.let { "viewOffset=$it&" } ?: ""
-        return "plex://server://$id/com.plexapp.plugins.library/library/metadata/$rk?${offset}autoPlay=1"
-    }
-
     fun deepLink(item: PlexMediaItem): String? {
         val rk = if (item.isShow) item.openEpisodeRatingKey ?: item.ratingKey else item.ratingKey
         val metadataKey = if (!rk.isNullOrEmpty()) "/library/metadata/$rk" else item.key

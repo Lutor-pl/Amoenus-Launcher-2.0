@@ -198,7 +198,7 @@ class MainActivity : ComponentActivity() {
                             onOpenAllApps = { panel = Panel.AllApps },
                             onOpenSettings = { panel = Panel.Settings },
                             onOpenPlexItem = ::openInPlex,
-                            onPlayPlexItem = ::playInPlex,
+                            onPlayPlexItem = ::openInPlex,
                             onRefreshPlex = { scope.launch { plex.refresh() } },
                             onVoiceSearch = ::voiceSearch,
                             onOpenInputs = { panel = Panel.Inputs },
@@ -403,7 +403,11 @@ class MainActivity : ComponentActivity() {
         safeStart(Intent(Intent.ACTION_VIEW, android.media.tv.TvContract.buildChannelUriForPassthroughInput(inputId)))
     }
 
-    /** Öffnet die Seite des Titels in der Plex-App (Link wie im Plex Launcher); danach wird nicht neu geladen. */
+    /**
+     * Öffnet genau diesen Film bzw. diese Folge in der Plex-App – für „Neu bei Plex“ und „Weiterschauen“.
+     * „Fortsetzen“/„Ansehen“ ist dort schon ausgewählt, ein OK startet die Wiedergabe.
+     * (Der frühere Direkt-Abspiel-Link plex://server://… wird seit Plex 2026.23 nicht mehr unterstützt.)
+     */
     private fun openInPlex(item: PlexMediaItem) {
         val link = plex.deepLink(item)
         if (link != null) {
@@ -415,16 +419,6 @@ class MainActivity : ComponentActivity() {
             ?: packageManager.getLaunchIntentForPackage(PLEX_PACKAGE)
         if (launch != null) safeStart(launch)
         else Toast.makeText(this, tr("Plex-App ist nicht installiert"), Toast.LENGTH_SHORT).show()
-    }
-
-    /** Spielt den Titel direkt in der Plex-App ab (Weiterschauen); klappt das nicht, öffnet sich die Infoseite. */
-    private fun playInPlex(item: PlexMediaItem) {
-        plex.playLink(item)?.let { link ->
-            val play = Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(PLEX_PACKAGE)
-                .putExtra("android.intent.extra.START_PLAYBACK", true) // ältere Plex-Versionen
-            if (safeStart(play, toast = false)) return
-        }
-        openInPlex(item)
     }
 
     private fun openAppInfo(pkg: String) = safeStart(
