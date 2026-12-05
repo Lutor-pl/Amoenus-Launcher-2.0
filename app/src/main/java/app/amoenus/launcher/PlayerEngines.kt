@@ -190,6 +190,34 @@ object PlayerSettings {
         return if (gb >= 10) "≈ %.0f GB".format(I18n.locale, gb) else "≈ %.1f GB".format(I18n.locale, gb)
     }
 
+    /**
+     * Was der angeschlossene digitale Ausgang im Original annimmt, als mpv-Namen (ac3, eac3, dts, dts-hd, truehd).
+     * Android listet nur verbundene Ausgänge. Meldet ein Gerät keine Formate, gilt die sichere Grundmenge.
+     */
+    fun passthroughFormats(c: Context): List<String> = runCatching {
+        if (Build.VERSION.SDK_INT < 23) return listOf("ac3", "dts")
+        val am = c.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val wanted = audioOutput(c)
+        val outs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { d -> outputKind(d.type) != null && (wanted == "auto" || outputKind(d.type) == wanted) }
+        if (outs.isEmpty()) return emptyList()
+        val names = linkedSetOf<String>()
+        for (d in outs) {
+            val enc = d.encodings
+            if (enc.isEmpty()) { names += listOf("ac3", "eac3", "dts"); continue }
+            for (e in enc) when (e) {
+                android.media.AudioFormat.ENCODING_AC3 -> names += "ac3"
+                android.media.AudioFormat.ENCODING_E_AC3 -> names += "eac3"
+                android.media.AudioFormat.ENCODING_DTS -> names += "dts"
+                android.media.AudioFormat.ENCODING_DTS_HD -> names += "dts-hd"
+                14 /* ENCODING_DOLBY_TRUEHD */ -> names += "truehd"
+            }
+        }
+        // Optisch kann technisch nur Dolby Digital und DTS-Kern
+        if (outs.all { outputKind(it.type) == "optical" }) names.retainAll(setOf("ac3", "dts"))
+        names.toList()
+    }.getOrDefault(emptyList())
+
     /** Ausgänge, die der Fernseher meldet (HDMI / optisch). */
     fun availableOutputs(c: Context): Set<String> = runCatching {
         if (Build.VERSION.SDK_INT < 23) return emptySet()
@@ -390,9 +418,10 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
             // Ton über Android (AudioTrack), Ganzzahl-PCM: mit Fließkomma bleiben manche Fernseher stumm
             setOptionString("ao", "audiotrack,opensles")
             setOptionString("audiotrack-pcm-float", "no")
-            // Durchreichen nur, was über HDMI-ARC sicher ankommt: Dolby Digital (+) und DTS-Kern.
-            // DTS-HD/TrueHD würden auf vielen Fernsehern hängen bleiben (Bild wartet dann auf den Ton).
-            if (passthrough) setOptionString("audio-spdif", "ac3,eac3,dts")
+            // Durchreichen genau das, was der gerade angeschlossene Ausgang annimmt (HDMI/ARC/eARC/optisch).
+            // Ist nichts Digitales angeschlossen (Receiver aus), spielt der Fernseher den Ton normal ab.
+            if (passthrough) PlayerSettings.passthroughFormats(context).takeIf { it.isNotEmpty() }
+                ?.let { setOptionString("audio-spdif", it.joinToString(",")) }
             // Mehrkanal-PCM können viele Fernseher nicht → Stereo-Abmischung (Durchreichen bleibt davon unberührt)
             setOptionString("audio-channels", "stereo")
             setOptionString("audio-samplerate", "48000")

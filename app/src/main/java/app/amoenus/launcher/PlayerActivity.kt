@@ -325,6 +325,9 @@ class PlayerActivity : ComponentActivity() {
         var rememberEngine by remember { mutableStateOf(PlayerSettings.titleEngine(ctx, s.info.titleKey) != null) }
         val rootFocus = remember { FocusRequester() }
         val playFocus = remember { FocusRequester() }
+        /** Kapitel-Kacheln unter der Bedienleiste (▼ öffnet, ▲ schließt). */
+        var chaptersOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(osd) { if (!osd) chaptersOpen = false }
         val skipFocus = remember { FocusRequester() }
         val nextFocus = remember { FocusRequester() }
 
@@ -508,7 +511,12 @@ class PlayerActivity : ComponentActivity() {
                             .padding(horizontal = 22.dp, vertical = 16.dp)) {
                             ProgressLine(seekTarget ?: position, duration, seekTarget != null, intro, credits, onSeek = { seekBy(it) })
                             Spacer(Modifier.height(14.dp))
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
+                                // ▼ unter den Knöpfen: Kapitel-Kacheln einblenden
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && s.info.chapters.size > 1 && !chaptersOpen) {
+                                    chaptersOpen = true; touch(); true
+                                } else false
+                            }, verticalAlignment = Alignment.CenterVertically) {
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     GlassChip(tr("Von vorne"), { s.seek(0); touch() }, icon = Icons.Outlined.RestartAlt)
                                     GlassChip(tr("Bildformat"), { menu = Menu.Format }, icon = Icons.Outlined.AspectRatio)
@@ -527,7 +535,9 @@ class PlayerActivity : ComponentActivity() {
                                     GlassChip(null, { menu = Menu.Engine }, icon = Icons.Outlined.Tune)
                                 }
                             }
-                            if (s.info.chapters.size > 1) Chapters(s.info.chapters, position, onPick = { s.seek(it.startMs); touch() }, onActivity = { touch() })
+                            if (chaptersOpen && s.info.chapters.size > 1) Chapters(s.info.chapters, position,
+                                onPick = { s.seek(it.startMs); touch() }, onActivity = { touch() },
+                                onClose = { chaptersOpen = false; runCatching { playFocus.requestFocus() } })
                         }
                     }
                 }
@@ -712,46 +722,40 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
-     * Kapitel: unter der Bedienleiste ein Knopf „Kapitel“. ▼ dorthin klappt die Reihe mit Vorschaubildern auf,
-     * das laufende Kapitel ist gewählt; OK springt hin, ▲ zurück zu den Knöpfen.
+     * Kapitel-Kacheln unter der Bedienleiste: Vorschaubild, Name, Startzeit. Das laufende Kapitel ist gewählt und
+     * orange markiert; OK springt hin, ▲ schließt die Reihe wieder.
      */
     @Composable
-    private fun Chapters(chapters: List<PlexChapter>, position: Long, onPick: (PlexChapter) -> Unit, onActivity: () -> Unit) {
-        var open by remember { mutableStateOf(false) }
+    private fun Chapters(chapters: List<PlexChapter>, position: Long, onPick: (PlexChapter) -> Unit, onActivity: () -> Unit, onClose: () -> Unit) {
         val currentIdx = chapters.indexOfLast { position >= it.startMs }.coerceAtLeast(0)
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val currentFocus = remember { FocusRequester() }
-        Spacer(Modifier.height(12.dp))
-        if (!open) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                GlassChip(tr("Kapitel") + " · " + chapters[currentIdx].let { it.title ?: tr("Kapitel %d").format(currentIdx + 1) }, { open = true },
-                    icon = Icons.Outlined.ViewList, height = 32.dp, fontSize = 12f,
-                    modifier = Modifier.onFocusChanged { if (it.isFocused) open = true })
-            }
-        } else {
-            LaunchedEffect(Unit) {
-                listState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
-                delay(60); runCatching { currentFocus.requestFocus() }
-            }
-            androidx.compose.foundation.lazy.LazyRow(
-                state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.hasFocus) open = false },
-            ) {
-                itemsIndexed(chapters) { i, ch ->
-                    val interaction = remember { MutableInteractionSource() }
-                    val focused by interaction.collectIsFocusedAsState()
-                    LaunchedEffect(focused) { if (focused) onActivity() }
-                    Column(Modifier.width(150.dp).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusFrame(focused).clip(MediaUi.Card)
-                            .clickable(interactionSource = interaction, indication = null) { onPick(ch) }) {
-                            PlexImage(images, ch.thumb, 300, 169, Modifier.fillMaxSize())
-                            if (ch.thumb == null) Text(time(ch.startMs), color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
-                            if (i == currentIdx) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(MediaUi.Orange))
-                        }
-                        Text(ch.title ?: tr("Kapitel %d").format(i + 1), color = if (focused) Color.White else MediaUi.Soft, fontSize = 11.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        Text(time(ch.startMs), color = MediaUi.Dim, fontSize = 10.sp)
+        LaunchedEffect(Unit) {
+            listState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
+            delay(60); runCatching { currentFocus.requestFocus() }
+        }
+        Spacer(Modifier.height(14.dp))
+        androidx.compose.foundation.lazy.LazyRow(
+            state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) { onClose(); true } else false
+            },
+        ) {
+            itemsIndexed(chapters) { i, ch ->
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
+                LaunchedEffect(focused) { if (focused) onActivity() }
+                Column(Modifier.width(168.dp).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusFrame(focused).clip(MediaUi.Card)
+                        .clickable(interactionSource = interaction, indication = null) { onPick(ch) }) {
+                        PlexImage(images, ch.thumb, 320, 180, Modifier.fillMaxSize())
+                        if (ch.thumb == null) Text(time(ch.startMs), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.align(Alignment.Center))
+                        if (i == currentIdx) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(MediaUi.Orange))
                     }
+                    Text(ch.title ?: tr("Kapitel %d").format(i + 1), color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp,
+                        fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 5.dp))
+                    Text(time(ch.startMs), color = MediaUi.Dim, fontSize = 11.sp)
                 }
             }
         }
