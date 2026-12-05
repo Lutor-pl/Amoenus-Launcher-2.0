@@ -49,7 +49,15 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Ohne Internetzugang: Robolectric-Android-Jars aus einem lokalen Ordner (falls vorhanden)
+        val roboJars = File(System.getProperty("user.home"), "robolectric-jars")
+        if (roboJars.isDirectory) unitTests.all {
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", roboJars.path)
+        }
+    }
 }
 
 dependencies {

@@ -4,7 +4,10 @@
 package app.amoenus.launcher
 
 import android.content.Context
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.os.Build
+import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -17,6 +20,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -27,14 +31,20 @@ import java.io.File
 import java.util.Locale
 
 /** Ton- oder Untertitelspur, wie sie im Menü erscheint. */
-data class MediaTrack(val id: String, val label: String, val selected: Boolean)
+data class MediaTrack(val id: String, val label: String, val selected: Boolean, val lang: String? = null, val forced: Boolean = false)
 
 enum class TrackKind { Audio, Subtitle }
+
+/** Bildformat im Player. */
+enum class VideoFit { Original, Fill, Stretch, Zoom }
 
 /** Gemeinsame Schnittstelle für mpv und Media3 – die Oberfläche fragt den Zustand regelmäßig ab. */
 interface VideoEngine {
     val label: String
-    fun createView(context: Context): View
+    /** Fläche, auf der das Bild läuft; die Oberfläche legt sie in einen [VideoFrame]. */
+    fun createSurface(context: Context): SurfaceView
+    /** Zusätzliche Ebene über dem Bild (Media3-Untertitel), sonst null. */
+    fun createOverlay(context: Context): View? = null
     fun load(url: String, startMs: Long)
     fun play()
     fun pause()
@@ -45,33 +55,110 @@ interface VideoEngine {
     val positionMs: Long
     val durationMs: Long
     val error: String?
+    /** Seitenverhältnis des Bildes (Breite/Höhe, mit Pixelform), sobald bekannt. */
+    val videoAspect: Float?
     fun tracks(kind: TrackKind): List<MediaTrack>
     /** null = Untertitel aus. */
     fun select(kind: TrackKind, id: String?)
     fun release()
 }
 
+/**
+ * Bild-Container: legt die Fläche je nach Bildformat in die Mitte – Original (mit Balken), Füllen (ohne Balken,
+ * Rand abgeschnitten), Strecken (verzerrt) oder stufenloser Zoom. Was übersteht, wird abgeschnitten.
+ */
+class VideoFrame(context: Context, val surface: SurfaceView, overlay: View?) : FrameLayout(context) {
+    var aspect: Float? = null; set(v) { if (field != v) { field = v; requestLayout() } }
+    var fit: VideoFit = VideoFit.Original; set(v) { if (field != v) { field = v; requestLayout() } }
+    var zoom: Float = 1f; set(v) { if (field != v) { field = v; requestLayout() } }
+
+    init {
+        setBackgroundColor(android.graphics.Color.BLACK)
+        clipChildren = true
+        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
+        overlay?.let { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec); val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        val (sw, sh) = surfaceSize(w, h)
+        surface.measure(MeasureSpec.makeMeasureSpec(sw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(sh, MeasureSpec.EXACTLY))
+        for (i in 0 until childCount) getChildAt(i).takeIf { it !== surface }?.measure(
+            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val w = r - l; val h = b - t
+        val sw = surface.measuredWidth; val sh = surface.measuredHeight
+        surface.layout((w - sw) / 2, (h - sh) / 2, (w - sw) / 2 + sw, (h - sh) / 2 + sh)
+        for (i in 0 until childCount) getChildAt(i).takeIf { it !== surface }?.layout(0, 0, w, h)
+    }
+
+    private fun surfaceSize(w: Int, h: Int): Pair<Int, Int> {
+        val a = aspect?.takeIf { it > 0.1f } ?: return w to h
+        if (w == 0 || h == 0) return w to h
+        val screen = w.toFloat() / h
+        return when (fit) {
+            VideoFit.Stretch -> w to h
+            VideoFit.Original, VideoFit.Zoom -> {
+                val z = if (fit == VideoFit.Zoom) zoom else 1f
+                val (bw, bh) = if (a > screen) w.toFloat() to w / a else h * a to h.toFloat()
+                (bw * z).toInt() to (bh * z).toInt()
+            }
+            VideoFit.Fill -> if (a > screen) (h * a).toInt() to h else w to (w / a).toInt()
+        }
+    }
+}
+
 /** Einstellungen des Players – für alle Profile gleich. */
 object PlayerSettings {
+    const val ENGINE_AUTO = "auto"
     const val ENGINE_MPV = "mpv"
     const val ENGINE_MEDIA3 = "media3"
     const val ENGINE_PLEX = "plex"
 
-    /** Bitraten für unterwegs in kbit/s; 0 = Original (Direct Play). */
-    val REMOTE_QUALITIES = listOf(0, 20000, 12000, 8000, 4000, 2000)
+    /** Qualitätsstufen in kbit/s wie bei Plex; 0 = Original (Direct Play). */
+    val QUALITIES = listOf(0, 40000, 20000, 12000, 10000, 8000, 4000, 3000, 2000, 1500, 720)
+
+    fun resolutionFor(kbps: Int) = when {
+        kbps >= 40000 -> "3840x2160"
+        kbps >= 8000 -> "1920x1080"
+        kbps >= 2000 -> "1280x720"
+        else -> "854x480"
+    }
+    fun qualityName(kbps: Int) = when (kbps) {
+        0 -> tr("Original (Direct Play)")
+        else -> {
+            val rate = if (kbps >= 1000) (if (kbps % 1000 == 0) "${kbps / 1000}" else String.format(I18n.locale, "%.1f", kbps / 1000.0)) + " Mbit/s" else "$kbps kbit/s"
+            val res = when (resolutionFor(kbps)) { "3840x2160" -> "4K"; "1920x1080" -> "1080p"; "1280x720" -> "720p"; else -> "480p" }
+            "$rate · $res"
+        }
+    }
 
     private fun sp(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
     val mpvSupported get() = Build.VERSION.SDK_INT >= 26
 
-    fun engine(c: Context): String = sp(c).getString("engine", null)
-        ?.let { if (it == ENGINE_MPV && !mpvSupported) ENGINE_MEDIA3 else it }
-        ?: if (mpvSupported) ENGINE_MPV else ENGINE_MEDIA3
-    fun setEngine(c: Context, v: String) = sp(c).edit().putString("engine", v).apply()
+    /** Grundeinstellung: automatisch, immer mpv, immer Android-Player oder Plex-App. */
+    fun engine(c: Context): String = sp(c).getString("engine_mode", ENGINE_AUTO)!!
+        .let { if (it == ENGINE_MPV && !mpvSupported) ENGINE_MEDIA3 else it }
+    fun setEngine(c: Context, v: String) = sp(c).edit().putString("engine_mode", v).apply()
 
-    fun remoteKbps(c: Context) = sp(c).getInt("remote_kbps", 8000)
-    fun setRemoteKbps(c: Context, v: Int) = sp(c).edit().putInt("remote_kbps", v).apply()
+    /** Für einen Film bzw. eine Serie gemerkter Player (null = Grundeinstellung). */
+    fun titleEngine(c: Context, titleKey: String): String? = sp(c).getString("engine_$titleKey", null)
+    fun setTitleEngine(c: Context, titleKey: String, v: String?) = sp(c).edit().apply { if (v == null) remove("engine_$titleKey") else putString("engine_$titleKey", v) }.apply()
 
-    /** Dolby/DTS unverändert an AV-Receiver oder Soundbar weitergeben (nur mpv; Media3 entscheidet selbst). */
+    /** Bildformat pro Film bzw. Serie. */
+    fun titleFit(c: Context, titleKey: String): Pair<VideoFit, Float> {
+        val raw = sp(c).getString("fit_$titleKey", null) ?: return VideoFit.Original to 1f
+        val parts = raw.split(':')
+        val fit = runCatching { VideoFit.valueOf(parts[0]) }.getOrDefault(VideoFit.Original)
+        return fit to (parts.getOrNull(1)?.toFloatOrNull() ?: 1f)
+    }
+    fun setTitleFit(c: Context, titleKey: String, fit: VideoFit, zoom: Float) =
+        sp(c).edit().apply { if (fit == VideoFit.Original) remove("fit_$titleKey") else putString("fit_$titleKey", "${fit.name}:$zoom") }.apply()
+
+    /** Dolby/DTS unverändert an AV-Receiver oder Soundbar weitergeben (mpv; Media3 entscheidet selbst). */
     fun passthrough(c: Context) = sp(c).getBoolean("passthrough", false)
     fun setPassthrough(c: Context, v: Boolean) = sp(c).edit().putBoolean("passthrough", v).apply()
 
@@ -80,25 +167,113 @@ object PlayerSettings {
     fun takePlexDirty(c: Context): Boolean = sp(c).getBoolean("plex_dirty", false).also { if (it) sp(c).edit().remove("plex_dirty").apply() }
 }
 
-private fun languageName(code: String?): String? {
-    if (code.isNullOrBlank() || code == "und") return null
-    val name = Locale(code).getDisplayLanguage(I18n.locale)
-    return name.takeIf { it.isNotBlank() && it != code }?.replaceFirstChar { it.titlecase(I18n.locale) } ?: code.uppercase()
+/**
+ * Automatische Player-Wahl: Kann der Fernseher Bild und Ton selbst dekodieren und braucht es keine
+ * ASS-Untertitel, spielt Media3 (schonend, schnell). Sonst mpv mit FFmpeg.
+ */
+object EngineChooser {
+    /** hwVideo: Bild kann der Hardware-Decoder des Fernsehers (mpv darf dann den direkten, schnellen Weg nehmen). */
+    data class Choice(val engine: String, val reason: String, val hwVideo: Boolean = true)
+
+    fun videoInHardware(p: PlexPlayback): Boolean {
+        val m = p.media
+        val mime = videoMime(m.videoCodec) ?: return false
+        if (mime !in decoders) return false
+        if (mime == "video/hevc" && (m.videoStream?.bitDepth ?: 8) > 8 && !hevcMain10()) return false
+        return true
+    }
+
+    private val codecs: List<MediaCodecInfo> by lazy {
+        runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder } }.getOrDefault(emptyList())
+    }
+    private val decoders: Set<String> by lazy { codecs.flatMap { it.supportedTypes.map(String::lowercase) }.toSet() }
+
+    private fun hevcMain10(): Boolean = runCatching {
+        codecs.filter { ci -> ci.supportedTypes.any { it.equals("video/hevc", true) } }.any { ci ->
+            ci.getCapabilitiesForType("video/hevc").profileLevels.any {
+                it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 || it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
+            }
+        }
+    }.getOrDefault(false)
+
+    fun videoMime(codec: String?) = when (codec?.lowercase()) {
+        "h264", "avc" -> "video/avc"
+        "hevc", "h265" -> "video/hevc"
+        "vp9" -> "video/x-vnd.on2.vp9"
+        "vp8" -> "video/x-vnd.on2.vp8"
+        "av1" -> "video/av01"
+        "mpeg2video" -> "video/mpeg2"
+        "mpeg4" -> "video/mp4v-es"
+        else -> null // VC-1, MPEG-1, WMV … → mpv
+    }
+
+    private fun audioOk(codec: String?): Boolean = when (codec?.lowercase()) {
+        null, "", "aac", "mp3", "mp2", "vorbis", "opus", "pcm", "lpcm" -> true
+        "flac" -> Build.VERSION.SDK_INT >= 27 || "audio/flac" in decoders
+        "ac3" -> "audio/ac3" in decoders
+        "eac3" -> "audio/eac3" in decoders
+        "dca", "dts", "dts-hd" -> "audio/vnd.dts" in decoders || "audio/vnd.dts.hd" in decoders
+        "truehd" -> "audio/true-hd" in decoders
+        else -> false
+    }
+
+    fun choose(context: Context, p: PlexPlayback): Choice {
+        val mode = PlayerSettings.titleEngine(context, p.titleKey) ?: PlayerSettings.engine(context)
+        val hw = videoInHardware(p)
+        if (mode == PlayerSettings.ENGINE_MEDIA3) return Choice(mode, tr("fest eingestellt"), hw)
+        if (mode == PlayerSettings.ENGINE_MPV && PlayerSettings.mpvSupported) return Choice(mode, tr("fest eingestellt"), hw)
+        if (!PlayerSettings.mpvSupported) return Choice(PlayerSettings.ENGINE_MEDIA3, tr("mpv braucht Android 8"), hw)
+        val m = p.media
+        val vMime = videoMime(m.videoCodec) ?: return Choice(PlayerSettings.ENGINE_MPV, tr("Bildformat %s").format(m.videoCodec?.uppercase() ?: "?"), false)
+        if (vMime !in decoders) return Choice(PlayerSettings.ENGINE_MPV, tr("Bildformat %s").format(m.videoCodec?.uppercase()), false)
+        if (!hw) return Choice(PlayerSettings.ENGINE_MPV, "HEVC 10 Bit", false)
+        val audio = m.audio.firstOrNull { it.selected } ?: m.audio.firstOrNull { it.default } ?: m.audio.firstOrNull()
+        if (!audioOk(audio?.codec)) return Choice(PlayerSettings.ENGINE_MPV, tr("Ton %s").format(codecName(audio?.codec) ?: "?"))
+        val sub = m.subtitles.firstOrNull { it.selected }
+        if (sub?.codec?.lowercase() in setOf("ass", "ssa")) return Choice(PlayerSettings.ENGINE_MPV, tr("ASS-Untertitel"))
+        if (m.container?.lowercase() in setOf("wmv", "asf", "flv", "rm", "rmvb", "iso")) return Choice(PlayerSettings.ENGINE_MPV, tr("Container %s").format(m.container?.uppercase()))
+        return Choice(PlayerSettings.ENGINE_MEDIA3, tr("Fernseher kann alles selbst"))
+    }
 }
 
-private fun channelsName(n: Int?) = when (n) { null, 0 -> null; 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "$n ch" }
+/** Dreibuchstabige Sprachcodes (ger, deu, eng …) auf zweibuchstabige (de, en …). */
+private val iso3: Map<String, String> by lazy {
+    val m = HashMap<String, String>()
+    for (l in Locale.getISOLanguages()) runCatching { m[Locale(l).isO3Language] = l }
+    m += mapOf("ger" to "de", "fre" to "fr", "dut" to "nl", "chi" to "zh", "cze" to "cs", "gre" to "el", "rum" to "ro",
+        "slo" to "sk", "alb" to "sq", "arm" to "hy", "baq" to "eu", "bur" to "my", "geo" to "ka", "ice" to "is",
+        "mac" to "mk", "mao" to "mi", "may" to "ms", "per" to "fa", "tib" to "bo", "wel" to "cy", "scc" to "sr", "scr" to "hr")
+    m
+}
 
-private fun codecName(c: String?): String? = when (c?.lowercase()) {
+fun normLang(code: String?): String? {
+    val c = code?.lowercase()?.substringBefore('-')?.substringBefore('_')?.takeIf { it.isNotBlank() && it != "und" } ?: return null
+    return if (c.length == 3) iso3[c] ?: c else c
+}
+
+fun languageName(code: String?): String? {
+    val n = normLang(code) ?: return null
+    val name = Locale(n).getDisplayLanguage(I18n.locale)
+    return name.takeIf { it.isNotBlank() && it != n }?.replaceFirstChar { it.titlecase(I18n.locale) } ?: n.uppercase()
+}
+
+fun channelsName(n: Int?) = when (n) { null, 0 -> null; 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "$n ch" }
+
+fun codecName(c: String?): String? = when (c?.lowercase()) {
     null, "" -> null
-    "eac3", "e-ac-3", "ec-3" -> "Dolby Digital+"
-    "ac3", "ac-3" -> "Dolby Digital"
-    "truehd" -> "Dolby TrueHD"
-    "dts" -> "DTS"
-    "aac", "mp4a" -> "AAC"
-    "subrip", "srt" -> "SRT"
-    "ass", "ssa" -> "ASS"
-    "hdmv_pgs_subtitle", "pgs", "pgssub" -> "PGS"
-    "dvd_subtitle", "vobsub" -> "VobSub"
+    "eac3", "e-ac-3", "ec-3", "audio/eac3" -> "Dolby Digital+"
+    "ac3", "ac-3", "audio/ac3" -> "Dolby Digital"
+    "truehd", "audio/true-hd" -> "Dolby TrueHD"
+    "dts", "dca", "audio/vnd.dts" -> "DTS"
+    "dts-hd", "audio/vnd.dts.hd" -> "DTS-HD"
+    "aac", "mp4a", "audio/mp4a-latm" -> "AAC"
+    "flac", "audio/flac" -> "FLAC"
+    "mp3", "audio/mpeg" -> "MP3"
+    "opus", "audio/opus" -> "Opus"
+    "subrip", "srt", "application/x-subrip" -> "SRT"
+    "ass", "ssa", "text/x-ssa" -> "ASS"
+    "hdmv_pgs_subtitle", "pgs", "pgssub", "application/pgs" -> "PGS"
+    "dvd_subtitle", "vobsub", "application/vobsub" -> "VobSub"
     "mov_text", "tx3g" -> "Text"
     "webvtt", "text/vtt" -> "WebVTT"
     else -> c.substringAfterLast('/').uppercase()
@@ -108,9 +283,10 @@ private fun codecName(c: String?): String? = when (c?.lowercase()) {
 
 /**
  * mpv mit FFmpeg: spielt praktisch jedes Format, Untertitel (auch ASS/PGS) über libass.
- * Bild per MediaCodec direkt in die Grafik (hwdec mediacodec, ab Android 8 ohne Kopieren).
+ * Schnellster Weg: der Hardware-Decoder schreibt direkt auf die Fläche (vo=mediacodec_embed) – wie Media3.
+ * Sobald Untertitel an sind, zeichnet mpv selbst (vo=gpu), weil der direkte Weg keine Untertitel kann.
  */
-class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngine {
+class MpvEngine(private val context: Context, passthrough: Boolean, private val hwVideo: Boolean = true) : VideoEngine {
     override val label = "mpv"
     private val mpv: MPVLib = MPVLib.create(context.applicationContext) ?: error("mpv nicht verfügbar")
     private var surfaceReady = false
@@ -118,40 +294,52 @@ class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngin
     private var loaded = false
     private var loadedAt = 0L
     @Volatile private var released = false
-    /** Datei ließ sich nicht öffnen: mpv ist nach dem Laden wieder untätig. */
+    /**
+     * Aktuelle Ausgabe: direkt (mediacodec_embed, nur mit Hardware-Decoder) oder über die Grafik (gpu) –
+     * nötig für Untertitel und für Bildformate, die der Fernseher nicht selbst dekodieren kann (Software-Decoder).
+     */
+    private var vo = if (hwVideo) "mediacodec_embed" else "gpu"
+    private fun hwdecFor(v: String) = when { !hwVideo -> "no"; v == "gpu" -> "mediacodec,mediacodec-copy"; else -> "mediacodec" }
+
     override val error: String? get() =
-        if (!released && loaded && System.currentTimeMillis() - loadedAt > 5000 && mpv.getPropertyBoolean("idle-active") == true) "mpv" else null
+        if (!released && loaded && System.currentTimeMillis() - loadedAt > 6000 && mpv.getPropertyBoolean("idle-active") == true) "mpv" else null
 
     init {
         with(mpv) {
             setOptionString("config", "no")
-            setOptionString("vo", "gpu")
+            setOptionString("vo", vo)
             setOptionString("gpu-context", "android")
             setOptionString("opengl-es", "yes")
-            setOptionString("hwdec", "mediacodec,mediacodec-copy")
+            setOptionString("hwdec", hwdecFor(vo))
             setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1,vc1")
+            // Ton über Android (AudioTrack), Ganzzahl-PCM: mit Fließkomma bleiben manche Fernseher stumm
             setOptionString("ao", "audiotrack,opensles")
+            setOptionString("audiotrack-pcm-float", "no")
+            if (passthrough) setOptionString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
+            // Mehrkanal-PCM können viele Fernseher nicht → Stereo-Abmischung (Durchreichen bleibt davon unberührt)
+            setOptionString("audio-channels", "stereo")
+            setOptionString("audio-samplerate", "48000")
             setOptionString("audio-set-media-role", "yes")
             setOptionString("tls-verify", "no")
             setOptionString("cache", "yes")
             setOptionString("cache-pause-initial", "yes")
-            setOptionString("cache-pause-wait", "3")
+            setOptionString("cache-pause-wait", "2")
             // Puffer: groß genug für 4K-Remux, aber nicht zu viel für Boxen mit 2 GB RAM
             setOptionString("demuxer-max-bytes", "${96 * 1024 * 1024}")
-            setOptionString("demuxer-max-back-bytes", "${24 * 1024 * 1024}")
-            setOptionString("demuxer-readahead-secs", "30")
+            setOptionString("demuxer-max-back-bytes", "${16 * 1024 * 1024}")
+            setOptionString("demuxer-readahead-secs", "20")
             setOptionString("network-timeout", "30")
+            setOptionString("vd-lavc-threads", "${Runtime.getRuntime().availableProcessors().coerceIn(1, 4)}")
             setOptionString("framedrop", "vo")
-            setOptionString("video-sync", "audio")
             setOptionString("keep-open", "yes")
             setOptionString("force-seekable", "yes")
             setOptionString("input-default-bindings", "no")
             setOptionString("save-position-on-quit", "no")
             setOptionString("sub-auto", "no")
+            setOptionString("sid", "no")
             setOptionString("sub-scale-with-window", "yes")
             setOptionString("sub-use-margins", "yes")
             setOptionString("user-agent", "Amoenus Launcher")
-            if (passthrough) setOptionString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
             subtitleFontDir()?.let { setOptionString("sub-fonts-dir", it); setOptionString("osd-fonts-dir", it) }
             init()
             setOptionString("force-window", "no")
@@ -171,7 +359,7 @@ class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngin
         dir.path
     }.getOrNull()
 
-    override fun createView(context: Context): View = SurfaceView(context).apply {
+    override fun createSurface(context: Context): SurfaceView = SurfaceView(context).apply {
         holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (released) return
@@ -179,7 +367,7 @@ class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngin
                 mpv.setOptionString("force-window", "yes")
                 surfaceReady = true
                 val p = pending
-                if (p != null) { pending = null; startFile(p.first, p.second) } else if (loaded) mpv.setPropertyString("vo", "gpu")
+                if (p != null) { pending = null; startFile(p.first, p.second) } else if (loaded) mpv.setPropertyString("vo", vo)
             }
             override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) {
                 if (released) return
@@ -198,6 +386,7 @@ class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngin
     }
 
     override fun load(url: String, startMs: Long) {
+        if (released) return
         if (surfaceReady) startFile(url, startMs) else pending = url to startMs
     }
 
@@ -208,9 +397,9 @@ class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngin
         loaded = true; loadedAt = System.currentTimeMillis()
     }
 
-    override fun play() = mpv.setPropertyBoolean("pause", false)
-    override fun pause() = mpv.setPropertyBoolean("pause", true)
-    override fun seekTo(ms: Long) = mpv.command(arrayOf("seek", "%.3f".format(Locale.US, ms / 1000.0), "absolute"))
+    override fun play() { if (!released) mpv.setPropertyBoolean("pause", false) }
+    override fun pause() { if (!released) mpv.setPropertyBoolean("pause", true) }
+    override fun seekTo(ms: Long) { if (!released) mpv.command(arrayOf("seek", "%.3f".format(Locale.US, ms / 1000.0), "absolute")) }
 
     override val isPlaying get() = !released && mpv.getPropertyBoolean("pause") == false && !isBuffering
     override val isBuffering get() = !released && (mpv.getPropertyBoolean("paused-for-cache") == true || mpv.getPropertyBoolean("seeking") == true ||
@@ -219,6 +408,12 @@ class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngin
     private var lastPos = 0L
     override val positionMs get() = if (released) lastPos else ((mpv.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong().also { if (it > 0) lastPos = it }
     override val durationMs get() = if (released) 0L else ((mpv.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
+    override val videoAspect: Float? get() {
+        if (released) return null
+        val w = mpv.getPropertyInt("video-params/dw") ?: return null
+        val h = mpv.getPropertyInt("video-params/dh") ?: return null
+        return if (w > 0 && h > 0) w.toFloat() / h else null
+    }
 
     override fun tracks(kind: TrackKind): List<MediaTrack> {
         if (released) return emptyList()
@@ -234,11 +429,22 @@ class MpvEngine(private val context: Context, passthrough: Boolean) : VideoEngin
             val forced = mpv.getPropertyBoolean("track-list/$i/forced") == true
             val parts = listOfNotNull(lang ?: if (title == null) tr("Unbekannt") else null, title?.takeIf { it != lang },
                 codec, ch, if (forced) tr("Erzwungen") else null)
-            MediaTrack(id.toString(), parts.joinToString(" · "), mpv.getPropertyBoolean("track-list/$i/selected") == true)
+            MediaTrack(id.toString(), parts.joinToString(" · "), mpv.getPropertyBoolean("track-list/$i/selected") == true,
+                normLang(mpv.getPropertyString("track-list/$i/lang")), forced)
         }
     }
 
     override fun select(kind: TrackKind, id: String?) {
+        if (released) return
+        if (kind == TrackKind.Subtitle) {
+            // Untertitel brauchen die Grafik-Ausgabe; ohne Untertitel zurück auf den schnellen direkten Weg
+            val want = if (id == null && hwVideo) "mediacodec_embed" else "gpu"
+            if (want != vo) {
+                vo = want
+                mpv.setPropertyString("hwdec", hwdecFor(want))
+                if (surfaceReady) mpv.setPropertyString("vo", want)
+            }
+        }
         mpv.setPropertyString(if (kind == TrackKind.Audio) "aid" else "sid", id ?: "no")
     }
 
@@ -266,26 +472,30 @@ class Media3Engine(context: Context) : VideoEngine {
     }
     override var error: String? = null; private set
     private var ended = false
+    private var released = false
+    private var lastPos = 0L
+    override var videoAspect: Float? = null; private set
 
     init {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) { error = e.errorCodeName }
             override fun onPlaybackStateChanged(state: Int) { ended = state == Player.STATE_ENDED }
+            override fun onVideoSizeChanged(v: VideoSize) {
+                if (v.width > 0 && v.height > 0) videoAspect = v.width * v.pixelWidthHeightRatio / v.height
+            }
         })
     }
 
-    override fun createView(context: Context): View {
-        val frame = FrameLayout(context)
-        val surface = SurfaceView(context)
+    override fun createSurface(context: Context): SurfaceView = SurfaceView(context).also { player.setVideoSurfaceView(it) }
+
+    override fun createOverlay(context: Context): View {
         val subs = SubtitleView(context).apply { setUserDefaultStyle(); setUserDefaultTextSize() }
-        frame.addView(surface, FrameLayout.LayoutParams(-1, -1))
-        frame.addView(subs, FrameLayout.LayoutParams(-1, -1))
-        player.setVideoSurfaceView(surface)
         player.addListener(object : Player.Listener { override fun onCues(cueGroup: CueGroup) { subs.setCues(cueGroup.cues) } })
-        return frame
+        return subs
     }
 
     override fun load(url: String, startMs: Long) {
+        if (released) return
         error = null; ended = false
         val item = MediaItem.Builder().setUri(url).apply { if (url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         player.setMediaItem(item, startMs.coerceAtLeast(0))
@@ -293,16 +503,17 @@ class Media3Engine(context: Context) : VideoEngine {
         player.playWhenReady = true
     }
 
-    override fun play() { player.playWhenReady = true }
-    override fun pause() { player.playWhenReady = false }
-    override fun seekTo(ms: Long) = player.seekTo(ms.coerceAtLeast(0))
-    override val isPlaying get() = player.isPlaying
-    override val isBuffering get() = player.playbackState == Player.STATE_BUFFERING
+    override fun play() { if (!released) player.playWhenReady = true }
+    override fun pause() { if (!released) player.playWhenReady = false }
+    override fun seekTo(ms: Long) { if (!released) player.seekTo(ms.coerceAtLeast(0)) }
+    override val isPlaying get() = !released && player.isPlaying
+    override val isBuffering get() = !released && player.playbackState == Player.STATE_BUFFERING
     override val isEnded get() = ended
     override val positionMs get() = if (released) lastPos else player.currentPosition
-    override val durationMs get() = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+    override val durationMs get() = if (released) 0L else player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
 
     override fun tracks(kind: TrackKind): List<MediaTrack> {
+        if (released) return emptyList()
         val type = if (kind == TrackKind.Audio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
         val textOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
         return player.currentTracks.groups.withIndex().filter { it.value.type == type }.flatMap { (gi, g) ->
@@ -311,12 +522,14 @@ class Media3Engine(context: Context) : VideoEngine {
                 val parts = listOfNotNull(languageName(f.language) ?: if (f.label == null) tr("Unbekannt") else null, f.label,
                     codecName(f.sampleMimeType ?: f.codecs), if (kind == TrackKind.Audio) channelsName(f.channelCount.takeIf { it > 0 }) else null,
                     if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) tr("Erzwungen") else null)
-                MediaTrack("$gi:$ti", parts.joinToString(" · "), g.isTrackSelected(ti) && !(kind == TrackKind.Subtitle && textOff))
+                MediaTrack("$gi:$ti", parts.joinToString(" · "), g.isTrackSelected(ti) && !(kind == TrackKind.Subtitle && textOff),
+                    normLang(f.language), f.selectionFlags and C.SELECTION_FLAG_FORCED != 0)
             }
         }
     }
 
     override fun select(kind: TrackKind, id: String?) {
+        if (released) return
         val type = if (kind == TrackKind.Audio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
         val b = player.trackSelectionParameters.buildUpon()
         if (id == null) { player.trackSelectionParameters = b.setTrackTypeDisabled(type, true).build(); return }
@@ -326,7 +539,5 @@ class Media3Engine(context: Context) : VideoEngine {
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, ti)).build()
     }
 
-    private var released = false
-    private var lastPos = 0L
     override fun release() { if (!released) { lastPos = player.currentPosition; released = true; player.release() } }
 }

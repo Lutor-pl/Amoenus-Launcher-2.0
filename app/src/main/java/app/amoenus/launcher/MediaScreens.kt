@@ -1,0 +1,944 @@
+// Amoenus Launcher
+// Copyright © 2026 Lutor (https://github.com/Lutor-pl)
+
+package app.amoenus.launcher
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// ================================================================================== Navigation
+
+sealed interface MediaRoute {
+    val id: String
+    data object Home : MediaRoute { override val id = "home" }
+    data object Search : MediaRoute { override val id = "search" }
+    data class Section(val section: PlexSection) : MediaRoute { override val id = "sec:${section.key}" }
+    data class Detail(val item: PlexMediaItem, val focusEpisode: String? = null) : MediaRoute { override val id = "det:${item.ratingKey}" }
+}
+
+/** Merkt sich pro Seite die zuletzt gewählte Kachel, damit „Zurück“ dort weitermacht. */
+class FocusMemory {
+    private val requesters = HashMap<String, FocusRequester>()
+    var last: String? = null
+    fun req(key: String) = requesters.getOrPut(key) { FocusRequester() }
+    fun restore(fallback: String?): Boolean {
+        val k = last ?: fallback ?: return false
+        return runCatching { req(k).requestFocus() }.isSuccess
+    }
+}
+
+/** Kachel-Modifier: Fokus merken + gezielt wiederherstellen. */
+fun Modifier.remembered(mem: FocusMemory, key: String): Modifier = this
+    .focusRequester(mem.req(key))
+    .onFocusChanged { if (it.isFocused) mem.last = key }
+
+private val LocalMedia = staticCompositionLocalOf<MediaEnv> { error("MediaEnv fehlt") }
+
+/** Alles, was die Seiten brauchen. */
+class MediaEnv(
+    val source: MediaSource,
+    val images: ImageSource,
+    val actions: MediaActions,
+    val open: (MediaRoute) -> Unit,
+    val setBackdrop: (String?) -> Unit,
+    val memory: (String) -> FocusMemory,
+    val refreshTick: Int,
+    /** Geladene Daten je Seite – damit „Zurück“ sofort und an derselben Stelle wieder da ist. */
+    val cache: MutableMap<String, Any?>,
+)
+
+/** Wurzel der Mediatheken: Hintergrund, Seitenmenü links, aktuelle Seite. */
+@Composable
+fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions: MediaActions, startRoute: MediaRoute = MediaRoute.Home) {
+    var sections by remember { mutableStateOf<List<PlexSection>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var loadTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(loadTick) {
+        failed = false
+        val s = source.sections()
+        if (s == null) failed = true else sections = s
+    }
+    val stack = remember { mutableStateListOf(startRoute) }
+    val memories = remember { HashMap<String, FocusMemory>() }
+    val cache = remember { HashMap<String, Any?>() }
+    var backdrop by remember { mutableStateOf<String?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val contentFocus = remember { FocusRequester() }
+    val holder = rememberSaveableStateHolder()
+    val top = stack.last()
+
+    fun open(r: MediaRoute) {
+        // Menü-Ziele (Startseite, Suche, Mediathek) ersetzen den Verlauf, Detailseiten kommen oben drauf
+        if (r is MediaRoute.Detail) stack.add(r) else { stack.clear(); if (r != MediaRoute.Home) stack.add(MediaRoute.Home); stack.add(r) }
+        menuOpen = false
+    }
+
+    val env = MediaEnv(source, images, actions, ::open, { backdrop = it }, { memories.getOrPut(it) { FocusMemory() } }, refreshTick, cache)
+
+    CompositionLocalProvider(LocalMedia provides env) {
+        Box(
+            Modifier.fillMaxSize()
+                // Zurück erst hier behandeln, wenn kein Fenster (Dialog) davor es schon genommen hat
+                .onKeyEvent { e ->
+                    if (e.key != Key.Back) return@onKeyEvent false
+                    if (e.type == KeyEventType.KeyUp) {
+                        when {
+                            menuOpen -> { menuOpen = false; runCatching { contentFocus.requestFocus() } }
+                            stack.size > 1 -> stack.removeAt(stack.lastIndex)
+                            else -> actions.close()
+                        }
+                    }
+                    true
+                }
+        ) {
+            SoftBackdrop(images, backdrop)
+            Box(Modifier.fillMaxSize().padding(start = MenuCollapsed).focusRequester(contentFocus)) {
+                when {
+                    failed -> ServerError { loadTick++ }
+                    sections == null -> MediaSpinner(Modifier.align(Alignment.Center))
+                    else -> holder.SaveableStateProvider(top.id) {
+                        when (top) {
+                            MediaRoute.Home -> HomePage(sections!!)
+                            MediaRoute.Search -> SearchPage()
+                            is MediaRoute.Section -> SectionPage(top.section)
+                            is MediaRoute.Detail -> DetailPage(top.item, top.focusEpisode)
+                        }
+                    }
+                }
+            }
+            SideMenu(
+                sections.orEmpty(), top, menuOpen,
+                onOpenChange = { menuOpen = it },
+                onPick = { open(it) },
+            )
+        }
+    }
+}
+
+private val MenuCollapsed = 76.dp
+private val MenuExpanded = 270.dp
+
+// ================================================================================== Seitenmenü
+
+@Composable
+private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boolean, onOpenChange: (Boolean) -> Unit, onPick: (MediaRoute) -> Unit) {
+    val width by animateDpAsState(if (open) MenuExpanded else MenuCollapsed, tween(180), label = "menu")
+    val currentKey = when (current) {
+        is MediaRoute.Detail -> null
+        else -> current.id
+    }
+    val entries = buildList {
+        add(Triple(MediaRoute.Search as MediaRoute, tr("Suche"), Icons.Outlined.Search))
+        add(Triple(MediaRoute.Home as MediaRoute, tr("Startseite"), Icons.Outlined.Home))
+        sections.forEach { add(Triple(MediaRoute.Section(it) as MediaRoute, it.title, if (it.isShows) Icons.Outlined.Tv else Icons.Outlined.Movie)) }
+    }
+    Box(Modifier.fillMaxHeight().width(width)) {
+        if (open) Box(Modifier.fillMaxHeight().width(MenuExpanded).background(MediaUi.Bg.copy(alpha = 0.55f)).mediaGlass(RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp)).background(Color.Black.copy(alpha = 0.35f)))
+        Column(
+            Modifier.fillMaxHeight().width(width).padding(vertical = 28.dp, horizontal = 12.dp)
+                .onFocusChanged { onOpenChange(it.hasFocus) },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(if (open) tr("Mediatheken") else "", color = MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, modifier = Modifier.padding(start = 14.dp, bottom = 14.dp).height(22.dp))
+            entries.forEachIndexed { i, (route, label, icon) ->
+                if (i == 2) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = if (open) 0.18f else 0f)))
+                MenuItem(label, icon, open, selected = route.id == currentKey) { onPick(route) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(label: String, icon: ImageVector, expanded: Boolean, selected: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val fg = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White
+    Row(
+        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (focused) MediaUi.Focus else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, label, tint = fg, modifier = Modifier.size(22.dp))
+        if (expanded) {
+            Spacer(Modifier.width(14.dp))
+            Text(label, color = fg, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ServerError(onRetry: () -> Unit) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text(tr("Der Plex-Server antwortet nicht."), color = Color.White, fontSize = 18.sp)
+        Spacer(Modifier.height(14.dp))
+        val f = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(80); runCatching { f.requestFocus() } }
+        GlassChip(tr("Erneut versuchen"), onRetry, icon = Icons.Outlined.Refresh, modifier = Modifier.focusRequester(f))
+    }
+}
+
+// ================================================================================== Bausteine
+
+/** Kopfbereich wie auf der Amoenus-Startseite: Bild oben rechts (weich auslaufend), Text oben links. */
+@Composable
+private fun Hero(item: PlexMediaItem?, modifier: Modifier = Modifier, kicker: String? = null, extra: @Composable ColumnScope.() -> Unit = {}) {
+    val env = LocalMedia.current
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val art = item?.backdropImage
+        if (art != null) Box(
+            Modifier.align(Alignment.TopEnd).fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                .featherSides(left = 0.32f, bottom = 0.32f)
+        ) { PlexImage(env.images, art, 960, 540, Modifier.fillMaxSize(), placeholder = Color.Transparent) }
+        if (item != null) AnimatedContent(item, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) }, label = "hero",
+            modifier = Modifier.padding(start = 36.dp, top = 30.dp).fillMaxWidth(0.52f)) { it ->
+            Column {
+                Kicker(kicker ?: heroKicker(it))
+                Spacer(Modifier.height(6.dp))
+                Text(it.displayTitle, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 32.sp)
+                Spacer(Modifier.height(6.dp))
+                MetaLine(it)
+                it.summary?.takeIf { s -> s.isNotBlank() }?.let { s ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(s, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+                }
+                extra()
+            }
+        }
+    }
+}
+
+private fun heroKicker(it: PlexMediaItem) = when {
+    it.isEpisode -> listOfNotNull(it.parentIndex?.let { n -> tr("Staffel %d").format(n) }, it.index?.let { n -> tr("Folge %d").format(n) }).joinToString(" · ")
+    it.isShow -> tr("Serie") + (it.childCount?.let { n -> " · " + if (n == 1) tr("1 Staffel") else tr("%d Staffeln").format(n) } ?: "")
+    it.isSeason -> tr("Staffel")
+    else -> tr("Film")
+}
+
+/** „2024 · 47 Min. · FSK 16 · ★ 8,1 · Krimi“ */
+@Composable
+private fun MetaLine(item: PlexMediaItem, withEpisode: Boolean = true) {
+    val parts = buildList {
+        if (withEpisode) item.episodeLine?.let { add(it) }
+        item.year?.let { add(it) }
+        item.durationMinutes?.let { add(formatMinutes(it)) }
+        if (item.isEpisode) item.duration?.let { add(formatMinutes((it / 60000).toInt())) }
+        item.contentRating?.takeIf { it.isNotBlank() }?.let { raw ->
+            val v = raw.substringAfterLast('/'); add(if (raw.lowercase().startsWith("de/")) tr("FSK %s").format(v) else v)
+        }
+        item.rating?.let { add("★ " + String.format(I18n.locale, "%.1f", it)) }
+        if (item.genres.isNotEmpty()) add(item.genres.take(2).joinToString(", "))
+    }
+    Text(parts.joinToString("  ·  "), color = MediaUi.Soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun RowTitle(text: String) {
+    Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 36.dp, bottom = 8.dp, top = 6.dp))
+}
+
+/** Hochformat-Poster mit Titel; Haken bei gesehen, Zahl der ungesehenen Folgen bei Serien. */
+@Composable
+private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+    val env = LocalMedia.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocus() }
+    Column(modifier.width(width)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).focusFrame(focused).clip(MediaUi.Card)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        ) {
+            PlexImage(env.images, item.thumb ?: item.grandparentThumb, 240, 360, Modifier.fillMaxSize())
+            WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
+            item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
+        }
+        Text(item.title, color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+    }
+}
+
+@Composable
+private fun WatchBadge(item: PlexMediaItem, modifier: Modifier) {
+    when {
+        (item.isShow || item.isSeason) && (item.unwatchedLeaves ?: 0) > 0 ->
+            Text("${item.unwatchedLeaves}", color = MediaUi.FocusText, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = modifier.clip(RoundedCornerShape(7.dp)).background(MediaUi.Orange).padding(horizontal = 6.dp, vertical = 1.dp))
+        item.watched -> Box(modifier.size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+        }
+    }
+}
+
+/** Querformat-Kachel (Weiterschauen, Folgen) mit Fortschritt. */
+@Composable
+private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String, sub: String?, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+    val env = LocalMedia.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocus() }
+    Column(modifier.width(width)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusFrame(focused).clip(MediaUi.Card)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        ) {
+            PlexImage(env.images, item.landscapeImage, 400, 225, Modifier.fillMaxSize())
+            if (item.isEpisode && item.watched && item.progress == null) WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
+            item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
+        }
+        Text(label, color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp, fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+        sub?.let { Text(it, color = MediaUi.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp)) }
+    }
+}
+
+/** OK auf einem Titel: Filme/Serien → Detailseite, Folgen → Detailseite der Serie bei dieser Folge. */
+private fun MediaEnv.openItem(item: PlexMediaItem) {
+    if (item.isEpisode) {
+        val show = item.grandparentRatingKey
+        if (show != null) open(MediaRoute.Detail(item.copy(ratingKey = show, type = "show", title = item.grandparentTitle ?: item.title,
+            thumb = item.grandparentThumb, art = item.grandparentArt ?: item.art), item.ratingKey))
+        else open(MediaRoute.Detail(item))
+    } else open(MediaRoute.Detail(item))
+}
+
+/** Reihe aus Postern oder Querformat-Kacheln. */
+@Composable
+private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory, rowKey: String, landscape: Boolean, onFocusItem: (PlexMediaItem) -> Unit,
+                    onClick: (PlexMediaItem) -> Unit) {
+    if (items.isEmpty()) return
+    Column {
+        RowTitle(title)
+        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            items(items, key = { it.ratingKey ?: it.key }) { it ->
+                val k = "$rowKey/${it.ratingKey}"
+                if (landscape) LandscapeCard(it, 232.dp, it.displayTitle, it.episodeLine ?: it.remainingMinutes?.let { r -> tr("noch %s").format(formatMinutes(r)) },
+                    Modifier.remembered(mem, k), onFocus = { onFocusItem(it) }) { onClick(it) }
+                else PosterCard(it, 116.dp, Modifier.remembered(mem, k), onFocus = { onFocusItem(it) }) { onClick(it) }
+            }
+        }
+    }
+}
+
+// ================================================================================== Startseite
+
+@Composable
+private fun HomePage(sections: List<PlexSection>) {
+    val env = LocalMedia.current
+    val mem = env.memory("home")
+    @Suppress("UNCHECKED_CAST")
+    var cont by remember { mutableStateOf(env.cache["home.cont"] as List<PlexMediaItem>?) }
+    @Suppress("UNCHECKED_CAST")
+    val recent = remember { mutableStateMapOf<String, List<PlexMediaItem>>().apply { (env.cache["home.recent"] as Map<String, List<PlexMediaItem>>?)?.let { putAll(it) } } }
+    var focusedItem by remember { mutableStateOf<PlexMediaItem?>(null) }
+    LaunchedEffect(env.refreshTick) {
+        if (env.cache["home.tick"] == env.refreshTick) return@LaunchedEffect
+        coroutineScope {
+            launch { cont = env.source.continueWatching().orEmpty(); env.cache["home.cont"] = cont }
+            sections.forEach { s -> launch { env.source.recentlyAdded(s, 24)?.let { recent[s.key] = it; env.cache["home.recent"] = HashMap(recent) } } }
+        }
+        env.cache["home.tick"] = env.refreshTick
+    }
+    LaunchedEffect(cont, recent.size) {
+        if (focusedItem == null) focusedItem = cont?.firstOrNull() ?: sections.firstNotNullOfOrNull { recent[it.key]?.firstOrNull() }
+    }
+    LaunchedEffect(focusedItem) { env.setBackdrop(focusedItem?.backdropImage) }
+    // Fokus beim Öffnen bzw. Zurückkommen
+    LaunchedEffect(cont != null) {
+        if (cont == null) return@LaunchedEffect
+        delay(120)
+        val first = cont?.firstOrNull()?.let { "cont/${it.ratingKey}" } ?: sections.firstOrNull()?.let { s -> recent[s.key]?.firstOrNull()?.let { "${s.key}/${it.ratingKey}" } }
+        mem.restore(first)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Hero(focusedItem, Modifier.fillMaxHeight(0.36f))
+        if (cont == null) Box(Modifier.fillMaxWidth().weight(1f)) { MediaSpinner(Modifier.align(Alignment.Center)) }
+        else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "cont") {
+                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { focusedItem = it }) {
+                    it.ratingKey?.let { k -> env.actions.play(k, -1) }
+                }
+            }
+            sections.forEach { s ->
+                item(key = "sec${s.key}") {
+                    ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
+                        onFocusItem = { focusedItem = it }) { env.openItem(it) }
+                }
+            }
+        }
+    }
+}
+
+// ================================================================================== Mediathek-Seite
+
+private enum class SectionTab(val label: String) { Recommended("Empfehlungen"), Library("Mediathek"), Categories("Kategorien") }
+
+@Composable
+private fun SectionPage(section: PlexSection) {
+    val env = LocalMedia.current
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SectionTab.Recommended) }
+    var genreKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var genreTitle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val genre = genreKey?.let { PlexGenre(it, genreTitle) }
+    val tabFocus = remember { FocusRequester() }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(section.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTab.entries.forEach { t ->
+                    GlassChip(tr(t.label), { tab = t; if (t != SectionTab.Library) genreKey = null }, selected = tab == t,
+                        modifier = if (tab == t) Modifier.focusRequester(tabFocus) else Modifier)
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
+            when (tab) {
+                SectionTab.Recommended -> RecommendedTab(section)
+                SectionTab.Library -> LibraryTab(section, genre, onClearGenre = { genreKey = null })
+                SectionTab.Categories -> CategoriesTab(section) { g -> genreKey = g.key; genreTitle = g.title; tab = SectionTab.Library }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendedTab(section: PlexSection) {
+    val env = LocalMedia.current
+    val mem = env.memory("rec:${section.key}")
+    val ck = "rec:${section.key}"
+    @Suppress("UNCHECKED_CAST")
+    val cached = env.cache[ck] as Triple<PlexMediaItem?, List<PlexMediaItem>, List<PlexMediaItem>>?
+    var rec by remember { mutableStateOf(cached?.first) }
+    var prog by remember { mutableStateOf(cached?.second) }
+    var recent by remember { mutableStateOf(cached?.third) }
+    var loaded by remember { mutableStateOf(cached != null) }
+    LaunchedEffect(section.key, env.refreshTick) {
+        if (cached != null && env.cache["$ck.tick"] == env.refreshTick) return@LaunchedEffect
+        coroutineScope {
+            val a = async { rec ?: env.source.recommendation(section) }
+            val b = async { env.source.inProgress(section) }
+            val c = async { env.source.recentlyAdded(section, 30) }
+            rec = a.await(); prog = b.await().orEmpty(); recent = c.await().orEmpty()
+        }
+        env.cache[ck] = Triple(rec, prog.orEmpty(), recent.orEmpty()); env.cache["$ck.tick"] = env.refreshTick
+        loaded = true
+    }
+    LaunchedEffect(rec) { env.setBackdrop(rec?.backdropImage) }
+    LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/play") } }
+    if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
+    LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        rec?.let { r ->
+            item(key = "rec") { RecommendationCard(r, mem) }
+        }
+        item(key = "prog") {
+            ItemRow(tr("Fortsetzen"), prog.orEmpty(), mem, "prog", landscape = true, onFocusItem = { env.setBackdrop(it.backdropImage) }) {
+                it.ratingKey?.let { k -> env.actions.play(k, -1) }
+            }
+        }
+        item(key = "recent") {
+            ItemRow(tr("Zuletzt hinzugefügt"), recent.orEmpty(), mem, "recent", landscape = false, onFocusItem = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
+        }
+    }
+}
+
+/** Große Empfehlungs-Kachel oben auf der Mediathek-Seite. */
+@Composable
+private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory) {
+    val env = LocalMedia.current
+    Box(Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(230.dp).mediaGlass(RoundedCornerShape(20.dp))) {
+        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
+            PlexImage(env.images, item.backdropImage, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+        }
+        Column(Modifier.padding(start = 24.dp, top = 20.dp, bottom = 18.dp).fillMaxWidth(0.55f).fillMaxHeight()) {
+            Kicker(tr("Empfehlung"))
+            Spacer(Modifier.height(4.dp))
+            Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            MetaLine(item)
+            item.summary?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val playKey = if (item.isShow) item.openEpisodeRatingKey else item.ratingKey
+                GlassChip(tr("Ansehen"), {
+                    if (playKey != null) env.actions.play(playKey, -1) else env.openItem(item)
+                }, icon = Icons.Outlined.PlayArrow, modifier = Modifier.remembered(mem, "rec/play"))
+                GlassChip(tr("Details"), { env.openItem(item) }, icon = Icons.Outlined.Info, modifier = Modifier.remembered(mem, "rec/info"))
+            }
+        }
+    }
+}
+
+private enum class SortMode(val label: String, val sort: String) {
+    Title("Titel", "titleSort"), Added("Neu hinzugefügt", "addedAt:desc"), Year("Jahr", "year:desc"), Rating("Bewertung", "audienceRating:desc")
+}
+
+@Composable
+private fun LibraryTab(section: PlexSection, genre: PlexGenre?, onClearGenre: () -> Unit) {
+    val env = LocalMedia.current
+    val mem = env.memory("lib:${section.key}:${genre?.key}")
+    var sort by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SortMode.Title) }
+    var unwatched by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val ck = "lib:${section.key}:${sort.name}:$unwatched:${genre?.key}"
+    @Suppress("UNCHECKED_CAST")
+    val items = remember(ck) { mutableStateListOf<PlexMediaItem>().apply { (env.cache[ck] as List<PlexMediaItem>?)?.let { addAll(it) } } }
+    var total by remember(ck) { mutableIntStateOf((env.cache["$ck.total"] as Int?) ?: -1) }
+    var loading by remember { mutableStateOf(false) }
+    val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    suspend fun loadMore() {
+        if (loading || (total >= 0 && items.size >= total)) return
+        loading = true
+        env.source.page(section, items.size, 60, sort.sort, unwatched, genre?.key)?.let { (list, t) -> items.addAll(list); total = t }
+            ?: run { if (total < 0) total = 0 }
+        env.cache[ck] = items.toList(); env.cache["$ck.total"] = total
+        loading = false
+    }
+    LaunchedEffect(ck) { if (items.isEmpty()) loadMore() }
+    LaunchedEffect(items.size > 0) { if (items.isNotEmpty()) { delay(120); mem.restore("p/${items.first().ratingKey}") } }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = 36.dp, end = 36.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            SortMode.entries.forEach { m -> GlassChip(tr(m.label), { sort = m }, selected = sort == m, height = 30.dp, fontSize = 12f) }
+            Spacer(Modifier.width(10.dp))
+            GlassChip(tr("Ungesehen"), { unwatched = !unwatched }, selected = unwatched, icon = Icons.Outlined.VisibilityOff, height = 30.dp, fontSize = 12f)
+            genre?.let { g -> GlassChip(g.title, onClearGenre, selected = true, icon = Icons.Outlined.Close, height = 30.dp, fontSize = 12f) }
+            Spacer(Modifier.weight(1f))
+            if (total >= 0) Text(if (total == 1) tr("1 Titel") else tr("%d Titel").format(total), color = MediaUi.Dim, fontSize = 12.sp)
+        }
+        if (total == 0) Text(tr("Keine Titel gefunden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(36.dp))
+        LazyVerticalGrid(
+            GridCells.Fixed(7), state = grid,
+            contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 30.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            itemsIndexed(items, key = { _, it -> it.ratingKey ?: it.key }) { i, it ->
+                if (i >= items.size - 14) LaunchedEffect(items.size) { scope.launch { loadMore() } }
+                PosterCard(it, Dp.Unspecified, Modifier.fillMaxWidth().remembered(mem, "p/${it.ratingKey}"),
+                    onFocus = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoriesTab(section: PlexSection, onPick: (PlexGenre) -> Unit) {
+    val env = LocalMedia.current
+    val mem = env.memory("cat:${section.key}")
+    var genres by remember { mutableStateOf<List<PlexGenre>?>(null) }
+    LaunchedEffect(section.key) { genres = env.source.genres(section).orEmpty() }
+    LaunchedEffect(genres) { genres?.firstOrNull()?.let { delay(120); mem.restore("g/${it.key}") } }
+    val g = genres ?: run { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
+    LazyVerticalGrid(
+        GridCells.Fixed(4), contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 30.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        itemsIndexed(g, key = { _, it -> it.key }) { _, it ->
+            val interaction = remember { MutableInteractionSource() }
+            val focused by interaction.collectIsFocusedAsState()
+            Box(
+                Modifier.fillMaxWidth().height(70.dp).remembered(mem, "g/${it.key}")
+                    .then(if (focused) Modifier.clip(RoundedCornerShape(16.dp)).background(MediaUi.Focus) else Modifier.mediaGlass(RoundedCornerShape(16.dp)))
+                    .clickable(interactionSource = interaction, indication = null) { onPick(it) },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(it.title, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+        }
+    }
+}
+
+// ================================================================================== Detailseite
+
+@Composable
+private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
+    val env = LocalMedia.current
+    val mem = env.memory("det:${start.ratingKey}")
+    val scope = rememberCoroutineScope()
+    var main by remember { mutableStateOf(start) }
+    var seasons by remember { mutableStateOf<List<PlexMediaItem>>(emptyList()) }
+    var season by remember { mutableStateOf<PlexMediaItem?>(null) }
+    var episodes by remember { mutableStateOf<List<PlexMediaItem>?>(null) }
+    var focused by remember { mutableStateOf<PlexMediaItem?>(null) }
+    var similar by remember { mutableStateOf<List<PlexMediaItem>>(emptyList()) }
+    var info by remember { mutableStateOf<PlexMediaInfo?>(null) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
+    var watchedOverride by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    val isShowPage = start.isShow || start.isSeason || start.isEpisode
+
+    // Laden: Serie mit Staffeln und der passenden Folge – oder Film mit ähnlichen Titeln
+    LaunchedEffect(start.ratingKey, env.refreshTick) {
+        val key = start.ratingKey ?: return@LaunchedEffect
+        env.source.item(key)?.let { main = it }
+        if (isShowPage) {
+            val ss = env.source.children(key).orEmpty().filter { (it.index ?: 0) >= 0 }
+            seasons = ss
+            val target = focusEpisode?.let { fk -> env.source.item(fk) } ?: env.source.onDeck(key)
+            val chosen = ss.firstOrNull { it.ratingKey == target?.parentRatingKey } ?: season?.let { s -> ss.firstOrNull { it.ratingKey == s.ratingKey } }
+                ?: ss.firstOrNull { (it.index ?: 0) >= 1 } ?: ss.firstOrNull()
+            season = chosen
+            val eps = chosen?.ratingKey?.let { env.source.children(it) }.orEmpty()
+            episodes = eps
+            focused = eps.firstOrNull { it.ratingKey == (mem.last?.substringAfter("e/") ?: target?.ratingKey) } ?: eps.firstOrNull { it.ratingKey == target?.ratingKey } ?: eps.firstOrNull()
+        } else {
+            episodes = emptyList()
+            focused = main
+            similar = env.source.similar(key).orEmpty()
+        }
+    }
+    // Staffel gewechselt → Folgen laden
+    fun pickSeason(s: PlexMediaItem) {
+        if (s.ratingKey == season?.ratingKey) return
+        season = s
+        scope.launch {
+            episodes = null
+            val eps = s.ratingKey?.let { env.source.children(it) }.orEmpty()
+            episodes = eps
+            focused = eps.firstOrNull { !it.watched } ?: eps.firstOrNull()
+        }
+    }
+    val current = focused ?: main
+    // Technik der gewählten Folge bzw. des Films (kurz verzögert, damit schnelles Blättern nicht bremst)
+    LaunchedEffect(current.ratingKey) {
+        info = null
+        delay(350)
+        current.ratingKey?.let { info = env.source.mediaInfo(it) }
+    }
+    LaunchedEffect(main.backdropImage) { env.setBackdrop(main.backdropImage) }
+    val epState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(episodes != null) {
+        val eps = episodes ?: return@LaunchedEffect
+        // Gewählte Folge links ins Bild holen (eine davor bleibt sichtbar)
+        val idx = eps.indexOfFirst { it.ratingKey == (mem.last?.substringAfter("e/") ?: focused?.ratingKey) }
+        if (idx > 0) epState.scrollToItem((idx - 1).coerceAtLeast(0))
+        delay(150)
+        if (!mem.restore(null)) {
+            val k = if (isShowPage) focused?.ratingKey?.let { "e/$it" } else "btn/play"
+            k?.let { runCatching { mem.req(it).requestFocus() } }
+        }
+    }
+
+    val watched = current.ratingKey?.let { watchedOverride[it] } ?: current.watched
+    val resumable = (current.viewOffset ?: 0) > 0 && current.progress != null && !watched
+
+    Box(Modifier.fillMaxSize()) {
+        // Großes Bild oben rechts: bei Serien das Standbild der gewählten Folge, bei Filmen das Filmbild
+        val bigArt = if (isShowPage) current.thumb ?: main.backdropImage else main.backdropImage
+        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight(0.80f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+            .featherSides(left = 0.32f, bottom = 0.32f)) {
+            AnimatedContent(bigArt, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) }, label = "art") { p ->
+                PlexImage(env.images, p, 960, 540, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            // Text oben links
+            Column(Modifier.padding(start = 36.dp, top = 28.dp).fillMaxWidth(0.54f)) {
+                Kicker(if (isShowPage && current.isEpisode) listOfNotNull(main.title, current.parentIndex?.let { tr("Staffel %d").format(it) }, current.index?.let { tr("Folge %d").format(it) }).joinToString(" · ")
+                    else if (main.isShow) heroKicker(main) else tr("Film"))
+                Spacer(Modifier.height(6.dp))
+                Text(if (isShowPage && current.isEpisode) current.title else main.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 31.sp)
+                Spacer(Modifier.height(6.dp))
+                MetaLine(if (isShowPage && current.isEpisode) current.copy(genres = main.genres, contentRating = current.contentRating ?: main.contentRating) else main, withEpisode = false)
+                Spacer(Modifier.height(8.dp))
+                TechBadges(info)
+                (if (isShowPage && current.isEpisode) current.summary ?: main.summary else main.summary)?.takeIf { it.isNotBlank() }?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+                }
+                if (resumable) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+                    ProgressBar(current.progress ?: 0f, Modifier.width(180.dp))
+                    current.remainingMinutes?.let { Text(tr("noch %s").format(formatMinutes(it)), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp)) }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val key = current.ratingKey
+                    GlassChip(if (resumable) tr("Fortsetzen") else tr("Abspielen"), { key?.let { env.actions.play(it, if (resumable) -1 else 0) } },
+                        icon = Icons.Outlined.PlayArrow, modifier = Modifier.remembered(mem, "btn/play"))
+                    if (resumable) GlassChip(tr("Von vorne"), { key?.let { env.actions.play(it, 0) } }, icon = Icons.Outlined.RestartAlt, modifier = Modifier.remembered(mem, "btn/restart"))
+                    GlassChip(tr("Gesehen"), {
+                        val k = key ?: return@GlassChip
+                        scope.launch { if (env.source.setWatched(k, !watched)) watchedOverride = watchedOverride + (k to !watched) }
+                    }, icon = if (watched) Icons.Outlined.Check else Icons.Outlined.VisibilityOff, selected = watched, modifier = Modifier.remembered(mem, "btn/watched"))
+                    GlassChip(null, { moreOpen = true }, icon = Icons.Outlined.MoreHoriz, modifier = Modifier.remembered(mem, "btn/more"))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            // Unten: Staffeln + Folgen bzw. ähnliche Filme
+            if (isShowPage) {
+                if (seasons.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 36.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                    items(seasons, key = { it.ratingKey ?: it.key }) { s ->
+                        GlassChip(s.title, { pickSeason(s) }, selected = s.ratingKey == season?.ratingKey, height = 30.dp, fontSize = 12f,
+                            modifier = Modifier.remembered(mem, "s/${s.ratingKey}"))
+                    }
+                }
+                val eps = episodes
+                if (eps == null) Box(Modifier.fillMaxWidth().height(170.dp)) { MediaSpinner(Modifier.align(Alignment.Center)) }
+                else LazyRow(state = epState, contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 26.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(eps, key = { it.ratingKey ?: it.key }) { ep ->
+                        val w = ep.ratingKey?.let { watchedOverride[it] }
+                        val shown = if (w != null) ep.copy(viewCount = if (w) 1 else 0, viewOffset = if (w) null else ep.viewOffset) else ep
+                        LandscapeCard(shown, 220.dp, listOfNotNull(ep.index?.let { tr("F%d").format(it) }, ep.title).joinToString(" · "),
+                            ep.duration?.let { formatMinutes((it / 60000).toInt()) },
+                            Modifier.remembered(mem, "e/${ep.ratingKey}"), onFocus = { focused = ep }) {
+                            ep.ratingKey?.let { k -> env.actions.play(k, if (shown.progress != null) -1 else 0) }
+                        }
+                    }
+                }
+            } else if (similar.isNotEmpty()) {
+                RowTitle(tr("Ähnliche Filme"))
+                LazyRow(contentPadding = PaddingValues(start = 36.dp, end = 36.dp, bottom = 24.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(similar, key = { it.ratingKey ?: it.key }) { m ->
+                        PosterCard(m, 112.dp, Modifier.remembered(mem, "m/${m.ratingKey}")) { env.openItem(m) }
+                    }
+                }
+            } else Spacer(Modifier.height(30.dp))
+        }
+        if (moreOpen) MoreDialog(current, main, watched, onClose = { moreOpen = false; runCatching { mem.req("btn/more").requestFocus() } },
+            onInfo = { moreOpen = false; infoOpen = true },
+            onToggleWatched = {
+                moreOpen = false
+                val k = current.ratingKey ?: return@MoreDialog
+                scope.launch { if (env.source.setWatched(k, !watched)) watchedOverride = watchedOverride + (k to !watched) }
+            })
+        if (infoOpen) InfoDialog(current, main, info) { infoOpen = false; runCatching { mem.req("btn/more").requestFocus() } }
+    }
+}
+
+/** „4K · HDR10 · HEVC · Dolby Digital+ 5.1 · DE · EN · UT: DE, EN“ */
+@Composable
+private fun TechBadges(info: PlexMediaInfo?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(20.dp)) {
+        if (info == null) return@Row
+        info.resolutionLabel?.let { TechBadge(it) }
+        info.hdr?.let { TechBadge(it) }
+        info.videoCodec?.let { TechBadge(it.uppercase()) }
+        (info.audio.firstOrNull { it.selected } ?: info.audio.firstOrNull())?.let { a ->
+            TechBadge(listOfNotNull(codecName(a.codec), channelsName(a.channels)).joinToString(" "))
+        }
+        val langs = info.audio.mapNotNull { normLang(it.languageCode)?.uppercase() }.distinct()
+        if (langs.isNotEmpty()) TechBadge(langs.take(4).joinToString(" · "))
+        val subs = info.subtitles.mapNotNull { normLang(it.languageCode)?.uppercase() }.distinct()
+        if (subs.isNotEmpty()) TechBadge(tr("UT: %s").format(subs.take(4).joinToString(", ")))
+    }
+}
+
+@Composable
+private fun DialogFrame(width: Dp, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
+            .onPreviewKeyEvent { e -> if (e.key == Key.Back) { if (e.type == KeyEventType.KeyUp) onClose(); true } else false },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(Modifier.width(width).clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.80f)).mediaGlass(RoundedCornerShape(22.dp)).padding(22.dp), content = content)
+    }
+}
+
+@Composable
+private fun DialogRow(label: String, icon: ImageVector, modifier: Modifier = Modifier, value: String? = null, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val fg = if (focused) MediaUi.FocusText else Color.White
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (focused) MediaUi.Focus else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        value?.let { Text(it, color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 13.sp) }
+    }
+}
+
+/** „⋯“: Infos, gesehen/ungesehen, Player für diesen Titel, in der Plex-App öffnen. */
+@Composable
+private fun MoreDialog(current: PlexMediaItem, main: PlexMediaItem, watched: Boolean, onClose: () -> Unit, onInfo: () -> Unit, onToggleWatched: () -> Unit) {
+    val env = LocalMedia.current
+    val ctx = LocalContext.current
+    val titleKey = current.grandparentRatingKey ?: main.ratingKey ?: current.ratingKey ?: ""
+    var engine by remember { mutableStateOf(PlayerSettings.titleEngine(ctx, titleKey) ?: PlayerSettings.ENGINE_AUTO) }
+    val f = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(60); runCatching { f.requestFocus() } }
+    DialogFrame(440.dp, onClose) {
+        Text(if (current.isEpisode) current.title else main.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(12.dp))
+        DialogRow(tr("Infos zur Datei"), Icons.Outlined.Info, Modifier.focusRequester(f), onClick = onInfo)
+        DialogRow(if (watched) tr("Als ungesehen markieren") else tr("Als gesehen markieren"), if (watched) Icons.Outlined.VisibilityOff else Icons.Outlined.Check, onClick = onToggleWatched)
+        val engines = listOf(PlayerSettings.ENGINE_AUTO, PlayerSettings.ENGINE_MPV, PlayerSettings.ENGINE_MEDIA3).filter { it != PlayerSettings.ENGINE_MPV || PlayerSettings.mpvSupported }
+        DialogRow(tr("Player für diesen Titel"), Icons.Outlined.Tune, value = when (engine) {
+            PlayerSettings.ENGINE_MPV -> "mpv"; PlayerSettings.ENGINE_MEDIA3 -> "Android"; else -> tr("Automatisch")
+        }) {
+            engine = engines[(engines.indexOf(engine) + 1) % engines.size]
+            PlayerSettings.setTitleEngine(ctx, titleKey, engine.takeIf { it != PlayerSettings.ENGINE_AUTO })
+        }
+        DialogRow(tr("In der Plex-App öffnen"), Icons.Outlined.OpenInNew) { onClose(); env.actions.openInPlex(current) }
+    }
+}
+
+/** Infos zur Datei: Bild, Ton, Untertitel, Datei. */
+@Composable
+private fun InfoDialog(current: PlexMediaItem, main: PlexMediaItem, info: PlexMediaInfo?, onClose: () -> Unit) {
+    val f = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(60); runCatching { f.requestFocus() } }
+    val ctx = LocalContext.current
+    DialogFrame(640.dp, onClose) {
+        Text(if (current.isEpisode) current.title else main.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        current.episodeLine?.let { Text(main.title + " · " + it, color = MediaUi.Dim, fontSize = 13.sp) }
+        if (info == null) { Text(tr("Keine Angaben vom Server."), color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp)) }
+        else {
+            InfoSection(tr("Bild"))
+            val v = info.videoStream
+            InfoLine(tr("Auflösung"), listOfNotNull(info.resolutionLabel, if (info.width != null && info.height != null) "${info.width} × ${info.height}" else null,
+                info.aspectRatio?.let { String.format(I18n.locale, "%.2f:1", it) }).joinToString(" · "))
+            InfoLine(tr("Format"), listOfNotNull(info.videoCodec?.uppercase(), v?.profile, v?.bitDepth?.let { "$it Bit" }, info.hdr,
+                v?.frameRate?.let { String.format(I18n.locale, "%.3f fps", it) }).joinToString(" · "))
+            InfoSection(tr("Ton"))
+            if (info.audio.isEmpty()) InfoLine("", "—")
+            info.audio.forEachIndexed { i, a -> InfoLine(tr("Spur %d").format(i + 1), a.extendedDisplayTitle ?: a.displayTitle ?: listOfNotNull(languageName(a.languageCode), codecName(a.codec), channelsName(a.channels)).joinToString(" · ")) }
+            InfoSection(tr("Untertitel"))
+            InfoLine(tr("Spuren"), info.subtitles.joinToString(" · ") { s -> listOfNotNull(languageName(s.languageCode), codecName(s.codec), if (s.forced) tr("erzwungen") else null).joinToString(" ") }.ifBlank { tr("keine") })
+            InfoSection(tr("Datei"))
+            InfoLine(tr("Container"), listOfNotNull(info.container?.uppercase(), info.size?.let { formatSize(it) }, info.bitrate?.let { String.format(I18n.locale, "%.1f Mbit/s", it / 1000.0) }).joinToString(" · "))
+            val titleKey = current.grandparentRatingKey ?: main.ratingKey ?: ""
+            val engine = PlayerSettings.titleEngine(ctx, titleKey) ?: PlayerSettings.engine(ctx)
+            InfoLine(tr("Wiedergabe"), "Direct Play · " + tr("Player: %s").format(when (engine) {
+                PlayerSettings.ENGINE_MPV -> "mpv"; PlayerSettings.ENGINE_MEDIA3 -> "Android"; PlayerSettings.ENGINE_PLEX -> "Plex-App"; else -> tr("automatisch")
+            }))
+        }
+        Spacer(Modifier.height(14.dp))
+        GlassChip(tr("Schließen"), onClose, modifier = Modifier.align(Alignment.End).focusRequester(f))
+    }
+}
+
+@Composable
+private fun InfoSection(text: String) {
+    Text(text.uppercase(I18n.locale), color = MediaUi.Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 12.dp, bottom = 3.dp))
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(Modifier.padding(vertical = 2.dp)) {
+        Text(label, color = MediaUi.Dim, fontSize = 13.sp, modifier = Modifier.width(110.dp))
+        Text(value, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+    }
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> String.format(I18n.locale, "%.1f GB", bytes / (1L shl 30).toDouble())
+    else -> String.format(I18n.locale, "%.0f MB", bytes / (1L shl 20).toDouble())
+}
+
+// ================================================================================== Suche
+
+@Composable
+private fun SearchPage() {
+    val env = LocalMedia.current
+    val mem = env.memory("search")
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<PlexHub>?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); if (!mem.restore(null)) runCatching { field.requestFocus() } }
+    LaunchedEffect(query) {
+        if (query.trim().length < 2) { results = null; return@LaunchedEffect }
+        delay(450)
+        searching = true
+        results = env.source.search(query.trim()).orEmpty()
+        searching = false
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = 36.dp, end = 36.dp, top = 28.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Search, null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.width(520.dp).mediaGlass(RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                GlassTextField(query, { query = it }, tr("Filme, Serien, Folgen …"), onSearch = {}, modifier = Modifier.fillMaxWidth().focusRequester(field))
+            }
+            if (searching) MediaSpinner(Modifier.padding(start = 16.dp), 26.dp)
+        }
+        val r = results
+        when {
+            r == null -> Text(tr("Mindestens zwei Buchstaben eingeben."), color = MediaUi.Dim, fontSize = 14.sp, modifier = Modifier.padding(start = 74.dp))
+            r.isEmpty() && !searching -> Text(tr("Nichts gefunden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 74.dp))
+            else -> LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(r, key = { _, h -> h.id }) { _, h ->
+                    ItemRow(h.title, h.items, mem, "s-${h.id}", landscape = h.id == "episode", onFocusItem = { env.setBackdrop(it.backdropImage) }) { item ->
+                        if (item.isEpisode) item.ratingKey?.let { env.actions.play(it, -1) } else env.openItem(item)
+                    }
+                }
+            }
+        }
+    }
+}

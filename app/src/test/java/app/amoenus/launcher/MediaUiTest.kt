@@ -1,0 +1,210 @@
+// Amoenus Launcher
+// Copyright © 2026 Lutor (https://github.com/Lutor-pl)
+
+package app.amoenus.launcher
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Testdaten mit erfundenen Titeln – prüft die Mediatheken-Oberfläche ohne Plex-Server. */
+class FakeSource : MediaSource {
+    var calls = mutableListOf<String>()
+    private fun item(k: String, type: String, title: String, extra: (PlexMediaItem) -> PlexMediaItem = { it }) = extra(PlexMediaItem(
+        key = "/library/metadata/$k", ratingKey = k, type = type, title = title,
+        summary = "Eine erfundene Beschreibung für die Vorschau, damit man sieht, wie zwei Zeilen Text im Glas wirken.",
+        year = "2024", contentRating = "de/16", rating = 8.1, genres = listOf("Krimi", "Drama"), duration = 47 * 60000L,
+        viewOffset = null, addedAt = 0, thumb = "/t/$k", art = "/a/$k", grandparentTitle = null, grandparentArt = null,
+        grandparentThumb = null, index = null, parentIndex = null, slug = null, grandparentSlug = null))
+
+    val shows = listOf("Nordlicht", "Kaltes Ufer", "Hafenwache", "Die Brücke im Nebel", "Sandbank", "Inselfunk", "Leuchtfeuer", "Gezeiten")
+        .mapIndexed { i, t -> item("s$i", "show", t) { it.copy(leafCount = 10, viewedLeafCount = i % 3 * 3, childCount = 3) } }
+    val movies = listOf("Der stille Hafen", "Sturmnacht", "Nordwind", "Grauzone", "Die letzte Fähre", "Ebbe und Flut", "Polarlicht", "Kiellinie", "Möwenschrei")
+        .mapIndexed { i, t -> item("m$i", "movie", t) { it.copy(viewCount = if (i % 4 == 0) 1 else 0, duration = (90 + i * 7) * 60000L) } }
+    fun episode(season: Int, n: Int) = item("e${season}_$n", "episode", listOf("Ebbe", "Der Leuchtturm", "Sturmwarnung", "Rückkehr", "Nebelbank", "Flut", "Funkstille", "Treibgut")[(n - 1) % 8]) {
+        it.copy(grandparentTitle = "Nordlicht", grandparentRatingKey = "s0", parentRatingKey = "season$season", index = n, parentIndex = season,
+            grandparentArt = "/a/s0", viewCount = if (n < 4) 1 else 0, viewOffset = if (n == 4) 21 * 60000L else null)
+    }
+
+    override suspend fun sections() = listOf(PlexSection("1", "Serien", "show"), PlexSection("2", "Filme DVD", "movie"),
+        PlexSection("3", "Filme HD", "movie"), PlexSection("4", "Filme UHD", "movie"))
+    override suspend fun continueWatching() = listOf(episode(2, 4), movies[1].copy(viewOffset = 50 * 60000L), episode(1, 6).copy(grandparentTitle = "Kaltes Ufer", viewOffset = 10 * 60000L))
+    override suspend fun recentlyAdded(section: PlexSection, count: Int) = if (section.isShows) shows else movies.shuffled(java.util.Random(section.key.hashCode().toLong()))
+    override suspend fun inProgress(section: PlexSection) = if (section.isShows) listOf(episode(2, 4)) else listOf(movies[1].copy(viewOffset = 50 * 60000L))
+    override suspend fun recommendation(section: PlexSection) = (if (section.isShows) shows[1] else movies[2]).copy(openEpisodeRatingKey = "e1_1")
+    override suspend fun page(section: PlexSection, start: Int, size: Int, sort: String, unwatched: Boolean, genre: String?): Pair<List<PlexMediaItem>, Int> {
+        calls += "page $start $sort $unwatched $genre"
+        val all = (if (section.isShows) shows else movies).let { l -> (0 until 5).flatMap { r -> l.map { it.copy(ratingKey = it.ratingKey + "_$r") } } }
+        return all.drop(start).take(size) to all.size
+    }
+    override suspend fun genres(section: PlexSection) = listOf("Action", "Animation", "Doku", "Drama", "Familie", "Fantasy", "Komödie", "Krimi", "Thriller", "Western")
+        .map { PlexGenre(it.lowercase(), it) }
+    override suspend fun item(ratingKey: String) = when {
+        ratingKey.startsWith("s") && !ratingKey.startsWith("season") -> shows.firstOrNull { it.ratingKey == ratingKey } ?: shows[0]
+        ratingKey.startsWith("m") -> movies.firstOrNull { it.ratingKey == ratingKey } ?: movies[0]
+        ratingKey.startsWith("e") -> ratingKey.removePrefix("e").split('_').let { episode(it[0].toInt(), it[1].toInt()) }
+        else -> null
+    }
+    override suspend fun children(ratingKey: String) = if (ratingKey.startsWith("season")) {
+        val s = ratingKey.removePrefix("season").toInt(); (1..8).map { episode(s, it) }
+    } else (1..3).map { n -> item("season$n", "season", "Staffel $n") { it.copy(index = n, leafCount = 8, viewedLeafCount = if (n == 1) 8 else 3) } }
+    override suspend fun onDeck(showKey: String) = episode(2, 4)
+    override suspend fun similar(ratingKey: String) = movies.filter { it.ratingKey != ratingKey }
+    override suspend fun search(query: String) = listOf(PlexHub("show", "Serien", shows.take(2)), PlexHub("movie", "Filme", movies.take(4)))
+    override suspend fun setWatched(ratingKey: String, watched: Boolean): Boolean { calls += "watched $ratingKey $watched"; return true }
+    override suspend fun mediaInfo(ratingKey: String) = PlexMediaInfo(
+        container = "mkv", videoCodec = "hevc", videoResolution = "4k", width = 3840, height = 1608, aspectRatio = 2.39,
+        bitrate = 28400, size = 9_800_000_000,
+        videoStream = PlexStream(1, 1, "hevc", null, null, null, null, true, true, false, false, null, null, 10, "main 10", "smpte2084", false, null, 3840, 1608, 23.976),
+        audio = listOf(
+            PlexStream(2, 2, "eac3", "Deutsch", "ger", null, 6, true, true, false, false, "Deutsch (EAC3 5.1)", "Deutsch (Dolby Digital+ 5.1)", null, null, null, false, null, null, null, null),
+            PlexStream(3, 2, "truehd", "English", "eng", null, 8, false, false, false, false, "English (TRUEHD 7.1)", "English (Dolby TrueHD Atmos 7.1)", null, null, null, false, null, null, null, null),
+        ),
+        subtitles = listOf(
+            PlexStream(4, 3, "srt", "Deutsch", "ger", null, null, false, false, false, false, null, null, null, null, null, false, null, null, null, null),
+            PlexStream(5, 3, "pgs", "Deutsch", "ger", null, null, false, false, true, false, null, null, null, null, null, false, null, null, null, null),
+            PlexStream(6, 3, "srt", "English", "eng", null, null, false, false, false, false, null, null, null, null, null, false, null, null, null, null),
+        ),
+    )
+}
+
+/** Farbige Platzhalterbilder statt Postern. */
+class FakeImages : ImageSource {
+    private val cache = HashMap<String, Bitmap>()
+    override fun cached(path: String?, w: Int, h: Int): Bitmap? = path?.let { make(it, w, h) }
+    override suspend fun load(path: String?, w: Int, h: Int): Bitmap? = cached(path, w, h)
+    private fun make(path: String, w: Int, h: Int) = cache.getOrPut("$path@$w") {
+        val hue = (path.hashCode() and 0xffff) % 360
+        val c1 = android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.45f, 0.55f))
+        val c2 = android.graphics.Color.HSVToColor(floatArrayOf(((hue + 40) % 360).toFloat(), 0.55f, 0.25f))
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+            Canvas(b).drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), c1, c2, Shader.TileMode.CLAMP) })
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w960dp-h540dp-land-xhdpi")
+@OptIn(ExperimentalTestApi::class)
+class MediaUiTest {
+    @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    private val KEYS = mapOf("U" to Key.DirectionUp, "D" to Key.DirectionDown, "L" to Key.DirectionLeft, "R" to Key.DirectionRight, "OK" to Key.DirectionCenter, "BACK" to Key.Back)
+
+    private val out = File("build/media-shots").apply { mkdirs() }
+    private var played = mutableListOf<Pair<String, Long>>()
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1500)
+        rule.waitForIdle()
+        val v = rule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { v.draw(Canvas(bmp)) }
+        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun keys(vararg k: String) {
+        for (key in k) {
+            rule.onRoot().performKeyInput { pressKey(KEYS.getValue(key)) }
+            rule.mainClock.advanceTimeBy(400)
+            rule.waitForIdle()
+        }
+    }
+
+    private fun start(route: MediaRoute = MediaRoute.Home, source: FakeSource = FakeSource()): FakeSource {
+        I18n.init(ApplicationProvider.getApplicationContext()); I18n.choose("de")
+        rule.setContent {
+            // Wie auf dem Fernseher: Bedienung per Fernbedienung (Tastatur-Modus), nicht per Touch
+            val im = androidx.compose.ui.platform.LocalInputModeManager.current
+            androidx.compose.runtime.SideEffect { im.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
+            MediaApp(source, FakeImages(), 0, MediaActions(play = { k, s -> played += k to s }, openInPlex = {}, close = {}), route)
+        }
+        return source
+    }
+
+    @Test fun home() {
+        start()
+        shot("01-startseite")
+        keys("D")
+        shot("02-startseite-reihe2")
+        keys("L", "L", "L", "L", "L", "L", "L", "L", "L")
+        shot("03-menue-offen")
+    }
+
+    @Test fun continueWatchingPlaysDirectly() {
+        start()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        println("FOCUS: " + rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().map { it.config.toString() })
+        println("WINDOWFOCUS: " + rule.activity.window.decorView.hasWindowFocus())
+        keys("OK")
+        assertTrue("OK auf Weiterschauen startet die Folge: $played", played.firstOrNull()?.first == "e2_4")
+    }
+
+    @Test fun sectionShows() {
+        val src = FakeSource()
+        start(MediaRoute.Section(PlexSection("1", "Serien", "show")), src)
+        shot("04-serien-empfehlungen")
+    }
+
+    @Test fun sectionLibraryAndCategories() {
+        start(MediaRoute.Section(PlexSection("3", "Filme HD", "movie")))
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithText("Mediathek").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        shot("05-filme-mediathek")
+        keys("D", "R", "R")
+        shot("05b-filme-mediathek-fokus")
+        rule.onNodeWithText("Kategorien").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        shot("06-filme-kategorien")
+        rule.onNodeWithText("Krimi").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        shot("06b-kategorie-krimi")
+    }
+
+    @Test fun detailShow() {
+        val src = FakeSource()
+        start(MediaRoute.Detail(src.shows[0]), src)
+        shot("07-detail-serie")
+        keys("R", "R")
+        shot("08-detail-serie-folge-weiter")
+    }
+
+    @Test fun detailMovieAndDialogs() {
+        val src = FakeSource()
+        start(MediaRoute.Detail(src.movies[2]), src)
+        shot("09-detail-film")
+        // Zum „⋯“-Knopf und Info öffnen
+        keys("U", "U", "U")
+        keys("R", "R", "R", "R")
+        keys("OK")
+        shot("10-mehr-dialog")
+        keys("OK")
+        shot("11-info-dialog")
+    }
+
+    @Test fun search() {
+        start(MediaRoute.Search)
+        shot("12-suche-leer")
+    }
+}

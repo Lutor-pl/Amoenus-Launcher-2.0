@@ -58,6 +58,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Mediatheken (eigene Plex-Oberfläche), geöffnet über die erste Kachel der Favoritenleiste -->
+        <activity
+            android:name=".MediaActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustNothing"
+            android:theme="@style/Theme.Amoenus" />
+
         <!-- Eingebauter Plex-Player -->
         <activity
             android:name=".PlayerActivity"

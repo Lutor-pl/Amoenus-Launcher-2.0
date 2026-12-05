@@ -58,7 +58,27 @@ data class PlexMediaItem(
     val slug: String?,
     val grandparentSlug: String?,
     var openEpisodeRatingKey: String? = null,
+    // Für die Mediatheken-Oberfläche
+    val parentRatingKey: String? = null,
+    val grandparentRatingKey: String? = null,
+    val parentTitle: String? = null,
+    val parentThumb: String? = null,
+    val viewCount: Int = 0,
+    val leafCount: Int? = null,
+    val viewedLeafCount: Int? = null,
+    val childCount: Int? = null,
+    val videoResolution: String? = null,
+    val audioCodec: String? = null,
+    val audioChannels: Int? = null,
+    val originallyAvailableAt: String? = null,
+    val librarySectionId: String? = null,
 ) {
+    val isSeason get() = type == "season"
+    /** Gesehen: Film/Folge mindestens einmal ganz, Serie/Staffel alle Folgen. */
+    val watched get() = if (leafCount != null && (isShow || isSeason)) (viewedLeafCount ?: 0) >= leafCount && leafCount > 0 else viewCount > 0
+    /** Ungesehene Folgen einer Serie. */
+    val unwatchedLeaves get() = leafCount?.let { (it - (viewedLeafCount ?: 0)).coerceAtLeast(0) }
+
     val isEpisode get() = type == "episode"
     val isShow get() = type == "show"
     val isMovie get() = type == "movie"
@@ -96,6 +116,9 @@ data class PlexMediaItem(
         put("grandparentTitle", grandparentTitle); put("grandparentArt", grandparentArt); put("grandparentThumb", grandparentThumb)
         put("index", index); put("parentIndex", parentIndex); put("slug", slug); put("grandparentSlug", grandparentSlug)
         put("openEpisode", openEpisodeRatingKey)
+        put("parentRatingKey", parentRatingKey); put("grandparentRatingKey", grandparentRatingKey); put("parentTitle", parentTitle)
+        put("viewCount", viewCount); put("leafCount", leafCount); put("viewedLeafCount", viewedLeafCount)
+        put("videoResolution", videoResolution); put("audioCodec", audioCodec); put("audioChannels", audioChannels)
     }
 
     companion object {
@@ -117,6 +140,15 @@ data class PlexMediaItem(
                 grandparentArt = m.str("grandparentArt"), grandparentThumb = m.str("grandparentThumb"),
                 index = m.int("index"), parentIndex = m.int("parentIndex"), slug = m.str("slug"), grandparentSlug = m.str("grandparentSlug"),
                 openEpisodeRatingKey = m.str("openEpisode"),
+                parentRatingKey = m.str("parentRatingKey"), grandparentRatingKey = m.str("grandparentRatingKey"),
+                parentTitle = m.str("parentTitle"), parentThumb = m.str("parentThumb"),
+                viewCount = m.optInt("viewCount"), leafCount = m.int("leafCount"), viewedLeafCount = m.int("viewedLeafCount"),
+                childCount = m.int("childCount"),
+                videoResolution = m.optJSONArray("Media")?.optJSONObject(0)?.str("videoResolution") ?: m.str("videoResolution"),
+                audioCodec = m.optJSONArray("Media")?.optJSONObject(0)?.str("audioCodec") ?: m.str("audioCodec"),
+                audioChannels = m.optJSONArray("Media")?.optJSONObject(0)?.int("audioChannels") ?: m.int("audioChannels"),
+                originallyAvailableAt = m.str("originallyAvailableAt"),
+                librarySectionId = m.str("librarySectionID"),
             )
         }
     }
@@ -135,7 +167,14 @@ data class PlexPlayback(
     val bitrate: Int?,
     val duration: Long,
     val viewOffset: Long,
-)
+    val media: PlexMediaInfo,
+    val markers: List<PlexMarker> = emptyList(),
+    /** Kennung dieser Wiedergabe (X-Plex-Session-Identifier). */
+    val session: String = java.util.UUID.randomUUID().toString(),
+) {
+    /** Unter diesem Schlüssel merkt sich der Player Einstellungen für die ganze Serie bzw. den Film. */
+    val titleKey get() = item.grandparentRatingKey ?: ratingKey
+}
 
 /** Plex-Anbindung: Token, Server-Suche, Abgleich (automatisch alle 6 h), Bild-Zwischenspeicher. */
 class PlexEngine(private val context: Context) {
@@ -144,7 +183,7 @@ class PlexEngine(private val context: Context) {
 
     private var token: String? = SecureStore.read(sp, "token")
     private var serverToken: String? = SecureStore.read(sp, "server_token")
-    private var serverUrl: String = sp.getString("server_url", "").orEmpty()
+    internal var serverUrl: String = sp.getString("server_url", "").orEmpty(); private set
     private var machineIdentifier: String? = sp.getString("machine_id", null)
 
     var loading by mutableStateOf(false); private set
@@ -155,7 +194,7 @@ class PlexEngine(private val context: Context) {
     var featured by mutableStateOf<List<PlexMediaItem>>(emptyList()); private set
     var configured by mutableStateOf(!token.isNullOrEmpty()); private set
 
-    private val accessToken get() = serverToken ?: token.orEmpty()
+    internal val accessToken get() = serverToken ?: token.orEmpty()
 
     init { loadCache() }
 
@@ -410,26 +449,52 @@ class PlexEngine(private val context: Context) {
         p.size == 4 && (p[0] == 10 || p[0] == 127 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31))
     }.getOrDefault(false)
 
-    /** Daten zum Abspielen: Datei, Codecs, Fortschritt. Sucht den Server, falls noch keiner bekannt ist. */
+    /** Daten zum Abspielen: Datei, Codecs, Spuren, Marker, Fortschritt. Sucht den Server, falls nötig. */
     suspend fun playback(ratingKey: String): PlexPlayback? = withContext(Dispatchers.IO) {
         runCatching {
-            if (serverUrl.isEmpty() || !answers(serverUrl, accessToken)) findServer()
-            val m = get("/library/metadata/$ratingKey").optJSONObject("MediaContainer")!!.optJSONArray("Metadata")!!.getJSONObject(0)
+            if (!ensureServer()) return@runCatching null
+            val m = get("/library/metadata/$ratingKey?includeMarkers=1").optJSONObject("MediaContainer")!!.optJSONArray("Metadata")!!.getJSONObject(0)
             val media = m.optJSONArray("Media")!!.getJSONObject(0)
             val part = media.optJSONArray("Part")!!.getJSONObject(0)
-            val item = PlexMediaItem.fromJson(m)
+            val info = PlexLibrary.parseMedia(m)!!
             PlexPlayback(
-                ratingKey = ratingKey, item = item,
+                ratingKey = ratingKey, item = PlexMediaItem.fromJson(m),
                 partKey = part.getString("key"), partId = part.optLong("id"),
-                container = media.optString("container").ifBlank { null },
-                videoCodec = media.optString("videoCodec").ifBlank { null },
-                audioCodec = media.optString("audioCodec").ifBlank { null },
-                resolution = media.optString("videoResolution").ifBlank { null },
-                bitrate = media.optInt("bitrate").takeIf { it > 0 },
+                container = info.container, videoCodec = info.videoCodec, audioCodec = media.optString("audioCodec").ifBlank { null },
+                resolution = info.videoResolution, bitrate = info.bitrate,
                 duration = m.optLong("duration").takeIf { it > 0 } ?: media.optLong("duration"),
                 viewOffset = m.optLong("viewOffset"),
+                media = info, markers = PlexLibrary.parseMarkers(m),
             )
         }.getOrNull()
+    }
+
+    /** Nächste Folge (auch über das Staffelende hinaus) oder null. */
+    suspend fun nextEpisode(p: PlexPlayback): PlexMediaItem? = withContext(Dispatchers.IO) {
+        runCatching {
+            val it = p.item
+            if (!it.isEpisode) return@runCatching null
+            val season = it.parentRatingKey ?: return@runCatching null
+            val eps = metadata(get("/library/metadata/$season/children").optJSONObject("MediaContainer"))
+            val i = eps.indexOfFirst { e -> e.ratingKey == p.ratingKey }
+            eps.getOrNull(i + 1)?.let { return@runCatching it }
+            val show = it.grandparentRatingKey ?: return@runCatching null
+            val seasons = metadata(get("/library/metadata/$show/children").optJSONObject("MediaContainer")).filter { s -> (s.index ?: 0) >= 1 }
+            val si = seasons.indexOfFirst { s -> s.ratingKey == season }
+            val next = seasons.getOrNull(si + 1) ?: return@runCatching null
+            metadata(get("/library/metadata/${next.ratingKey}/children").optJSONObject("MediaContainer")).firstOrNull()
+        }.getOrNull()
+    }
+
+    /** Ton- und Untertitelspur auf dem Server festlegen (für den umgewandelten Stream). */
+    suspend fun selectStreams(p: PlexPlayback, audioId: Long?, subtitleId: Long?) = withContext(Dispatchers.IO) {
+        runCatching {
+            val q = buildList {
+                audioId?.let { add("audioStreamID=$it") }
+                add("subtitleStreamID=${subtitleId ?: 0}")
+            }.joinToString("&")
+            call("/library/parts/${p.partId}?$q&allParts=1", "PUT")
+        }
     }
 
     /** Datei direkt vom Server (Direct Play) – keine Umwandlung, volle Qualität. */
@@ -440,7 +505,7 @@ class PlexEngine(private val context: Context) {
      * Bitrate übersteigt (directStream), Ton wird wenn möglich durchgereicht. Beginnt bei [offsetMs].
      */
     fun hlsUrl(p: PlexPlayback, offsetMs: Long, maxKbps: Int, session: String): String {
-        val res = when { maxKbps >= 12000 -> "1920x1080"; maxKbps >= 4000 -> "1280x720"; else -> "854x480" }
+        val res = PlayerSettings.resolutionFor(maxKbps)
         val q = linkedMapOf(
             "hasMDE" to "1", "path" to "/library/metadata/${p.ratingKey}", "mediaIndex" to "0", "partIndex" to "0",
             "protocol" to "hls", "fastSeek" to "1", "directPlay" to "0", "directStream" to "1", "directStreamAudio" to "1",
@@ -459,6 +524,7 @@ class PlexEngine(private val context: Context) {
         runCatching {
             val c = open("$serverUrl/:/timeline?ratingKey=${p.ratingKey}&key=${enc("/library/metadata/${p.ratingKey}")}" +
                 "&state=$state&time=$timeMs&duration=${p.duration}&identifier=com.plexapp.plugins.library", accessToken, 8_000)
+            c.setRequestProperty("X-Plex-Session-Identifier", p.session)
             try { c.responseCode } finally { c.disconnect() }
         }
     }
@@ -466,8 +532,7 @@ class PlexEngine(private val context: Context) {
     /** Als gesehen markieren. */
     suspend fun scrobble(p: PlexPlayback) = withContext(Dispatchers.IO) {
         runCatching {
-            val c = open("$serverUrl/:/scrobble?key=${p.ratingKey}&identifier=com.plexapp.plugins.library", accessToken, 8_000)
-            try { c.responseCode } finally { c.disconnect() }
+            call("/:/scrobble?key=${p.ratingKey}&identifier=com.plexapp.plugins.library", "PUT")
         }
     }
 
@@ -536,7 +601,7 @@ class PlexEngine(private val context: Context) {
 
     fun clearMemory() = memory.evictAll()
 
-    private fun transcodeUrl(path: String, w: Int, h: Int) =
+    internal fun transcodeUrl(path: String, w: Int, h: Int) =
         "$serverUrl/photo/:/transcode?width=$w&height=$h&minSize=1&upscale=1&url=${URLEncoder.encode(path, "UTF-8")}&X-Plex-Token=${URLEncoder.encode(accessToken, "UTF-8")}"
 
     // ------------------------------------------------------------------ Zwischenspeicher der Daten
@@ -579,9 +644,18 @@ class PlexEngine(private val context: Context) {
         c.inputStream.bufferedReader().use { it.readText() }
     } finally { c.disconnect() }
 
-    private fun get(path: String) = JSONObject(read(open("$serverUrl$path", accessToken, 12_000)))
+    internal fun get(path: String) = JSONObject(read(open("$serverUrl$path", accessToken, 12_000)))
 
-    private fun metadata(container: JSONObject?): List<PlexMediaItem> {
+    /** Befehl ohne Antwortinhalt (gesehen/ungesehen, Fortschritt …). */
+    internal fun call(path: String, method: String = "GET"): Int {
+        val c = open("$serverUrl$path", accessToken, 10_000).apply { requestMethod = method }
+        return try { c.responseCode } finally { c.disconnect() }
+    }
+
+    /** Server sicher bereit (nach Neustart der Box ohne Abgleich). */
+    internal fun ensureServer(): Boolean = (serverUrl.isNotEmpty() && answers(serverUrl, accessToken)) || findServer()
+
+    internal fun metadata(container: JSONObject?): List<PlexMediaItem> {
         val md = container?.optJSONArray("Metadata") ?: return emptyList()
         return List(md.length()) { md.optJSONObject(it) }.filterNotNull().map(PlexMediaItem::fromJson).filter { it.key.isNotEmpty() }
     }

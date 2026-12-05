@@ -341,6 +341,7 @@ fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (Lau
 }
 
 private fun playerName(engine: String) = when (engine) {
+    PlayerSettings.ENGINE_AUTO -> tr("Automatisch")
     PlayerSettings.ENGINE_MPV -> tr("Amoenus-Player (mpv)")
     PlayerSettings.ENGINE_MEDIA3 -> tr("Amoenus-Player (Android)")
     else -> tr("Plex-App")
@@ -356,6 +357,11 @@ fun PlexPlayerPanel() {
     fun choose(e: String) { engine = e; PlayerSettings.setEngine(ctx, e) }
     GlassPanel(tr("Abspielen mit")) {
         PanelList {
+            item {
+                RadioRow(playerName(PlayerSettings.ENGINE_AUTO), engine == PlayerSettings.ENGINE_AUTO, { choose(PlayerSettings.ENGINE_AUTO) },
+                    if (engine == PlayerSettings.ENGINE_AUTO) Modifier.focusRequester(first) else Modifier,
+                    subtitle = tr("Android-Player, wenn der Fernseher alles kann – sonst mpv"))
+            }
             if (PlayerSettings.mpvSupported) item {
                 RadioRow(playerName(PlayerSettings.ENGINE_MPV), engine == PlayerSettings.ENGINE_MPV, { choose(PlayerSettings.ENGINE_MPV) },
                     if (engine == PlayerSettings.ENGINE_MPV) Modifier.focusRequester(first) else Modifier,
@@ -364,7 +370,7 @@ fun PlexPlayerPanel() {
             item {
                 RadioRow(playerName(PlayerSettings.ENGINE_MEDIA3), engine == PlayerSettings.ENGINE_MEDIA3, { choose(PlayerSettings.ENGINE_MEDIA3) },
                     if (engine == PlayerSettings.ENGINE_MEDIA3) Modifier.focusRequester(first) else Modifier,
-                    subtitle = tr("Decoder des Fernsehers · bei Problemen übernimmt mpv"))
+                    subtitle = tr("Immer die Decoder des Fernsehers · bei Problemen übernimmt mpv"))
             }
             item {
                 RadioRow(playerName(PlayerSettings.ENGINE_PLEX), engine == PlayerSettings.ENGINE_PLEX, { choose(PlayerSettings.ENGINE_PLEX) },

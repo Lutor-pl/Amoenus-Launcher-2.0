@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,15 +15,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -32,9 +24,9 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ClosedCaption
@@ -44,6 +36,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,14 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -80,16 +70,18 @@ import java.util.Date
 import java.util.UUID
 
 /**
- * Eingebauter Plex-Player im Stil der Plex-App: spielt Filme und Folgen direkt vom eigenen Server.
- * Zu Hause Direct Play (Originaldatei), unterwegs auf Wunsch ein vom Server umgewandelter Stream.
- * Meldet den Fortschritt an Plex, damit Weiterschauen überall stimmt.
+ * Eingebauter Plex-Player im Amoenus-Glasdesign: spielt Filme und Folgen direkt vom eigenen Server.
+ * Immer zuerst das Original (Direct Play) – auch unterwegs. Stockt es, schlägt der Player eine
+ * Umwandlung vor (nie automatisch). Meldet den Fortschritt an Plex, damit Weiterschauen überall stimmt.
  */
 class PlayerActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_KEY = "rating_key"
-        fun start(context: Context, ratingKey: String) {
-            context.startActivity(Intent(context, PlayerActivity::class.java).putExtra(EXTRA_KEY, ratingKey)
+        private const val EXTRA_START = "start_ms"
+        /** Startposition: -1 = dort weiter, wo man aufgehört hat; 0 = von vorne. */
+        fun start(context: Context, ratingKey: String, startMs: Long = -1) {
+            context.startActivity(Intent(context, PlayerActivity::class.java).putExtra(EXTRA_KEY, ratingKey).putExtra(EXTRA_START, startMs)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
@@ -104,7 +96,8 @@ class PlayerActivity : ComponentActivity() {
         plex = PlexEngine(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val key = intent.getStringExtra(EXTRA_KEY) ?: return finish()
-        setContent { PlayerScreen(key) }
+        val start = intent.getLongExtra(EXTRA_START, -1)
+        setContent { PlayerScreen(key, start) }
         // Erst nach setContent: vorher gibt es noch kein Fenster-Layout
         runCatching { hideSystemBars() }
     }
@@ -130,23 +123,32 @@ class PlayerActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------------------------------
 
-    /** Hält Engine, Stream-Art und Fortschritt zusammen. */
-    inner class PlaybackSession(val info: PlexPlayback, var engine: VideoEngine, engineName: String) {
+    /** Hält Engine, Stream-Art, Bildformat und Fortschritt einer Wiedergabe zusammen. */
+    inner class PlaybackSession(val info: PlexPlayback, var engine: VideoEngine, engineName: String, val reason: String) {
         var engineName by mutableStateOf(engineName)
-        /** 0 = Direct Play, sonst kbit/s des umgewandelten Streams. */
-        var kbps by mutableIntStateOf(if (plex.serverIsLocal) 0 else PlayerSettings.remoteKbps(this@PlayerActivity))
+        /** 0 = Original (Direct Play), sonst kbit/s des umgewandelten Streams. */
+        var kbps by mutableIntStateOf(0)
         var transcodeSession: String? = null
         /** Beim umgewandelten Stream beginnt die Zeit des Players bei diesem Versatz. */
         var baseMs = 0L
         var finished = false
         var lastReported = -1L
+        var frame: VideoFrame? = null
+        var fit by mutableStateOf(VideoFit.Original)
+        var zoom by mutableFloatStateOf(1f)
+        /** Wann zuletzt geladen/gesprungen wurde – Puffern direkt danach zählt nicht als Stocken. */
+        var settleAt = System.currentTimeMillis()
 
-        val local get() = plex.serverIsLocal
+        init {
+            val (f, z) = PlayerSettings.titleFit(this@PlayerActivity, info.titleKey)
+            fit = f; zoom = z
+        }
 
         fun position(): Long = baseMs + engine.positionMs
         fun duration(): Long = info.duration.takeIf { it > 0 } ?: (baseMs + engine.durationMs)
 
         fun startAt(ms: Long) {
+            settleAt = System.currentTimeMillis()
             val old = transcodeSession
             if (old != null) CoroutineScope(Dispatchers.IO).launch { plex.stopTranscode(old) }
             if (kbps == 0) {
@@ -159,10 +161,16 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
-        /** Springen: im Direct Play sofort, beim umgewandelten Stream neu ab der Stelle anfordern. */
+        /** Springen: im Original sofort, beim umgewandelten Stream neu ab der Stelle anfordern. */
         fun seek(ms: Long) {
+            settleAt = System.currentTimeMillis()
             val t = ms.coerceIn(0, (duration() - 2000).coerceAtLeast(0))
             if (transcodeSession == null) engine.seekTo(t) else startAt(t)
+        }
+
+        fun applyFit() {
+            frame?.let { it.fit = fit; it.zoom = zoom }
+            PlayerSettings.setTitleFit(this@PlayerActivity, info.titleKey, fit, zoom)
         }
 
         fun report(state: String) {
@@ -187,9 +195,9 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun createEngine(name: String): Pair<VideoEngine, String> {
+    private fun createEngine(name: String, hwVideo: Boolean = true): Pair<VideoEngine, String> {
         if (name == PlayerSettings.ENGINE_MPV && PlayerSettings.mpvSupported) {
-            runCatching { return MpvEngine(this, PlayerSettings.passthrough(this)) to PlayerSettings.ENGINE_MPV }
+            runCatching { return MpvEngine(this, PlayerSettings.passthrough(this), hwVideo) to PlayerSettings.ENGINE_MPV }
         }
         return Media3Engine(this) to PlayerSettings.ENGINE_MEDIA3
     }
@@ -197,48 +205,66 @@ class PlayerActivity : ComponentActivity() {
     // ------------------------------------------------------------------------------------------ Oberfläche
 
     @Composable
-    private fun PlayerScreen(ratingKey: String) {
+    private fun PlayerScreen(firstKey: String, firstStart: Long) {
         var loadError by remember { mutableStateOf<String?>(null) }
         var s by session
+        /** Gerade gespielte Folge bzw. Film und Startposition (wechselt bei „Nächste Folge“). */
+        var request by remember { mutableStateOf(firstKey to firstStart) }
         var viewKey by remember { mutableIntStateOf(0) }
 
-        LaunchedEffect(ratingKey) {
-            val info = plex.playback(ratingKey)
+        LaunchedEffect(request) {
+            val (key, start) = request
+            loadError = null
+            val info = plex.playback(key)
             if (info == null) { loadError = tr("Der Plex-Server antwortet nicht."); return@LaunchedEffect }
-            val (engine, name) = createEngine(PlayerSettings.engine(this@PlayerActivity))
-            val ps = PlaybackSession(info, engine, name)
+            val choice = EngineChooser.choose(this@PlayerActivity, info)
+            val (engine, name) = createEngine(choice.engine, choice.hwVideo)
+            val ps = PlaybackSession(info, engine, name, choice.reason)
             s = ps
-            ps.startAt(info.viewOffset.takeIf { info.duration == 0L || it < info.duration - 30_000 } ?: 0L)
+            viewKey++
+            val resume = info.viewOffset.takeIf { info.duration == 0L || it < info.duration - 30_000 } ?: 0L
+            ps.startAt(if (start >= 0) start else resume)
         }
 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             val cur = s
-            if (cur != null) {
+            if (cur != null && !cur.finished) {
                 key(viewKey) {
-                    AndroidView(factory = { cur.engine.createView(it) }, modifier = Modifier.fillMaxSize())
+                    AndroidView(factory = { ctx ->
+                        VideoFrame(ctx, cur.engine.createSurface(ctx), cur.engine.createOverlay(ctx)).also { f ->
+                            cur.frame = f; f.fit = cur.fit; f.zoom = cur.zoom
+                        }
+                    }, modifier = Modifier.fillMaxSize())
                 }
-                Controls(cur,
-                    switchEngine = { name ->
-                        val pos = cur.position()
-                        cur.engine.release()
-                        val (e, n) = createEngine(name)
-                        cur.engine = e; cur.engineName = n
-                        PlayerSettings.setEngine(this@PlayerActivity, n)
-                        viewKey++
-                        cur.startAt(pos)
-                    },
-                    exit = { finish() })
+                key(cur) {
+                    Controls(cur,
+                        switchEngine = { name ->
+                            val pos = cur.position()
+                            cur.engine.release()
+                            val (e, n) = createEngine(name, EngineChooser.videoInHardware(cur.info))
+                            cur.engine = e; cur.engineName = n
+                            viewKey++
+                            cur.startAt(pos)
+                        },
+                        playNext = { next ->
+                            cur.finish(this@PlayerActivity)
+                            s = null
+                            request = next to 0L
+                        },
+                        exit = { finish() })
+                }
             } else if (loadError == null) {
-                Spinner(Modifier.align(Alignment.Center))
+                MediaSpinner(Modifier.align(Alignment.Center))
             }
             loadError?.let { ErrorBox(it) { finish() } }
         }
     }
 
-    private enum class Menu { None, Audio, Subtitles, Quality, Engine }
+    private enum class Menu { None, Audio, Subtitles, Quality, Format, Engine }
 
     @Composable
-    private fun Controls(s: PlaybackSession, switchEngine: (String) -> Unit, exit: () -> Unit) {
+    private fun Controls(s: PlaybackSession, switchEngine: (String) -> Unit, playNext: (String) -> Unit, exit: () -> Unit) {
+        val ctx = this@PlayerActivity
         var position by remember { mutableLongStateOf(0L) }
         var duration by remember { mutableLongStateOf(s.duration()) }
         var playing by remember { mutableStateOf(true) }
@@ -247,12 +273,31 @@ class PlayerActivity : ComponentActivity() {
         var osd by remember { mutableStateOf(true) }
         var menu by remember { mutableStateOf(Menu.None) }
         var touched by remember { mutableLongStateOf(System.currentTimeMillis()) }
-        /** Ziel beim schnellen Spulen: wird erst nach kurzer Pause angesprungen. */
         var seekTarget by remember { mutableStateOf<Long?>(null) }
         var seekStamp by remember { mutableLongStateOf(0L) }
         var autoSwitched by remember { mutableStateOf(false) }
+        var tracksApplied by remember { mutableStateOf(false) }
+        // Stocken erkennen → Vorschlag „Umwandeln?“
+        var stalls by remember { mutableIntStateOf(0) }
+        var stallSince by remember { mutableLongStateOf(0L) }
+        var suggestQuality by remember { mutableStateOf<Int?>(null) }
+        var suggestionDeclined by remember { mutableStateOf(false) }
+        // Nächste Folge
+        var next by remember { mutableStateOf<PlexMediaItem?>(null) }
+        var nextLoaded by remember { mutableStateOf(false) }
+        var nextDismissed by remember { mutableStateOf(false) }
+        var countdown by remember { mutableIntStateOf(10) }
+        var rememberEngine by remember { mutableStateOf(PlayerSettings.titleEngine(ctx, s.info.titleKey) != null) }
         val rootFocus = remember { FocusRequester() }
         val playFocus = remember { FocusRequester() }
+        val skipFocus = remember { FocusRequester() }
+        val nextFocus = remember { FocusRequester() }
+
+        val intro = s.info.markers.firstOrNull { it.type == "intro" }
+        val credits = s.info.markers.firstOrNull { it.type == "credits" }
+        val inIntro = intro != null && position >= intro.startMs && position < intro.endMs - 1500
+        val showNext = next != null && !nextDismissed && duration > 0 &&
+            (position >= (credits?.startMs ?: Long.MAX_VALUE) || duration - position <= 30_000)
 
         fun touch() { touched = System.currentTimeMillis() }
         fun seekBy(delta: Long) {
@@ -260,25 +305,76 @@ class PlayerActivity : ComponentActivity() {
             seekTarget = (base + delta).coerceIn(0, (duration - 2000).coerceAtLeast(0))
             seekStamp = System.currentTimeMillis(); osd = true; touch()
         }
-        fun togglePlay() { if (s.engine.isPlaying || playing) { s.engine.pause(); playing = false; s.report("paused") } else { s.engine.play(); playing = true; s.report("playing") }; touch() }
+        fun togglePlay() {
+            if (playing) { s.engine.pause(); playing = false; s.report("paused") } else { s.engine.play(); playing = true; s.report("playing") }
+            touch()
+        }
+        fun changeQuality(q: Int) {
+            val pos = s.position()
+            s.kbps = q
+            s.startAt(pos)
+            stalls = 0; stallSince = 0; suggestQuality = null
+        }
 
-        // Zustand des Players abfragen
+        // Zustand des Players abfragen (4× pro Sekunde)
         LaunchedEffect(s) {
             var tick = 0
             while (true) {
                 val e = s.engine
                 position = s.position(); duration = s.duration()
+                val wasBuffering = buffering
                 buffering = e.isBuffering
+                if (!buffering) stallSince = 0
                 playing = e.isPlaying || (buffering && playing)
                 error = e.error
-                if (e.isEnded) { s.finish(this@PlayerActivity); exit(); return@LaunchedEffect }
-                // Android-Player scheitert am Format → mpv übernimmt automatisch
+                s.frame?.aspect = e.videoAspect
+                // Ton/Untertitel wie in Plex gewählt (Sprache), einmal sobald die Spuren bekannt sind
+                if (!tracksApplied && s.kbps == 0) {
+                    val audio = e.tracks(TrackKind.Audio)
+                    if (audio.isNotEmpty()) {
+                        tracksApplied = true
+                        s.info.media.audio.firstOrNull { it.selected }?.let { want ->
+                            val l = normLang(want.languageCode)
+                            audio.firstOrNull { it.lang == l }?.takeIf { !it.selected }?.let { e.select(TrackKind.Audio, it.id) }
+                        }
+                        s.info.media.subtitles.firstOrNull { it.selected }?.let { want ->
+                            val l = normLang(want.languageCode)
+                            val subs = e.tracks(TrackKind.Subtitle)
+                            (subs.firstOrNull { it.lang == l && it.forced == want.forced } ?: subs.firstOrNull { it.lang == l })?.let { e.select(TrackKind.Subtitle, it.id) }
+                        }
+                    }
+                }
+                // Stocken: Puffern mitten in der Wiedergabe (nicht direkt nach Start/Sprung)
+                val settled = System.currentTimeMillis() - s.settleAt > 6000
+                if (buffering && !wasBuffering && settled) { stalls++; stallSince = System.currentTimeMillis() }
+                val longStall = buffering && settled && stallSince > 0 && System.currentTimeMillis() - stallSince > 6000
+                if (s.kbps == 0 && !suggestionDeclined && suggestQuality == null && (stalls >= 2 || longStall)) {
+                    val orig = s.info.media.bitrate ?: 0
+                    suggestQuality = when { orig > 30000 -> 20000; orig > 14000 -> 12000; orig > 9000 -> 8000; else -> 4000 }
+                }
+                // Android-Player scheitert am Format → mpv übernimmt an derselben Stelle
                 if (error != null && s.engineName == PlayerSettings.ENGINE_MEDIA3 && PlayerSettings.mpvSupported && !autoSwitched) {
-                    autoSwitched = true; error = null; switchEngine(PlayerSettings.ENGINE_MPV)
+                    autoSwitched = true; error = null; tracksApplied = false; switchEngine(PlayerSettings.ENGINE_MPV)
+                }
+                // Nächste Folge rechtzeitig nachladen
+                if (!nextLoaded && s.info.item.isEpisode && duration > 0 && duration - position < 120_000) {
+                    nextLoaded = true
+                    next = plex.nextEpisode(s.info)
+                }
+                if (e.isEnded) {
+                    val n = next
+                    if (n?.ratingKey != null && !nextDismissed) { playNext(n.ratingKey!!); return@LaunchedEffect }
+                    s.finish(ctx); exit(); return@LaunchedEffect
                 }
                 if (++tick % 40 == 0 && e.isPlaying) s.report("playing") // alle 10 s
                 delay(250)
             }
+        }
+        // Countdown „Nächste Folge“
+        LaunchedEffect(showNext) {
+            if (!showNext) { countdown = 10; return@LaunchedEffect }
+            while (countdown > 0) { delay(1000); if (playing) countdown-- }
+            next?.ratingKey?.let { playNext(it) }
         }
         // Gesammeltes Spulen ausführen
         LaunchedEffect(seekStamp) {
@@ -293,8 +389,17 @@ class PlayerActivity : ComponentActivity() {
             delay(5000)
             osd = false
         }
-        LaunchedEffect(osd) {
-            runCatching { if (osd) playFocus.requestFocus() else rootFocus.requestFocus() }
+        LaunchedEffect(osd, inIntro, showNext, suggestQuality, menu) {
+            if (menu != Menu.None || suggestQuality != null) return@LaunchedEffect
+            delay(50) // Knöpfe sind erst ein Bild später da
+            runCatching {
+                when {
+                    osd -> playFocus.requestFocus()
+                    showNext -> nextFocus.requestFocus()
+                    inIntro -> skipFocus.requestFocus()
+                    else -> rootFocus.requestFocus()
+                }
+            }
         }
 
         Box(
@@ -303,57 +408,90 @@ class PlayerActivity : ComponentActivity() {
                 .onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     touch()
+                    val overlay = suggestQuality != null || (showNext && !osd) || (inIntro && !osd)
                     when (ev.key) {
                         Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { togglePlay(); osd = true; true }
                         Key.MediaFastForward -> { seekBy(30_000); true }
                         Key.MediaRewind -> { seekBy(-10_000); true }
                         Key.MediaStop -> { exit(); true }
+                        Key.MediaNext -> { next?.ratingKey?.let { playNext(it) }; true }
                         Key.Back -> {
-                            when { menu != Menu.None -> menu = Menu.None; osd -> osd = false; else -> exit() }
+                            when {
+                                menu != Menu.None -> menu = Menu.None
+                                suggestQuality != null -> { suggestQuality = null; suggestionDeclined = true }
+                                showNext && !osd -> nextDismissed = true
+                                osd -> osd = false
+                                else -> exit()
+                            }
                             true
                         }
-                        else -> if (!osd && menu == Menu.None) when (ev.key) {
+                        else -> if (!osd && menu == Menu.None && !overlay) when (ev.key) {
                             Key.DirectionLeft -> { seekBy(-10_000); true }
                             Key.DirectionRight -> { seekBy(30_000); true }
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); osd = true; true }
                             Key.DirectionUp, Key.DirectionDown -> { osd = true; true }
                             else -> false
+                        } else if (!osd && menu == Menu.None && suggestQuality == null && (ev.key == Key.DirectionUp)) {
+                            osd = true; true
                         } else false
                     }
                 }
         ) {
-            if (buffering && seekTarget == null) Spinner(Modifier.align(Alignment.Center))
+            if (buffering && seekTarget == null) MediaSpinner(Modifier.align(Alignment.Center), 56.dp)
 
             AnimatedVisibility(osd || seekTarget != null, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize()) {
                     TopBar(s, position, duration, Modifier.align(Alignment.TopCenter))
-                    Column(
+                    Box(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
-                            .padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 32.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
+                            .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 28.dp)
                     ) {
-                        ProgressLine(seekTarget ?: position, duration, seekTarget != null,
-                            onSeek = { seekBy(it) })
-                        Spacer(Modifier.height(18.dp))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OsdButton(Icons.Outlined.RestartAlt, tr("Von vorne")) { s.seek(0); touch() }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OsdButton(Icons.Outlined.Replay10, null) { seekBy(-10_000) }
-                                OsdButton(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, big = true,
-                                    modifier = Modifier.focusRequester(playFocus)) { togglePlay() }
-                                OsdButton(Icons.Outlined.Forward30, null) { seekBy(30_000) }
-                            }
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-                                OsdButton(Icons.Outlined.Audiotrack, tr("Ton")) { menu = Menu.Audio }
-                                OsdButton(Icons.Outlined.ClosedCaption, tr("Untertitel")) { menu = Menu.Subtitles }
-                                if (!s.local) OsdButton(Icons.Outlined.HighQuality, tr("Qualität")) { menu = Menu.Quality }
-                                OsdButton(Icons.Outlined.Tune, tr("Player")) { menu = Menu.Engine }
+                        Column(Modifier.fillMaxWidth().mediaGlass(RoundedCornerShape(20.dp)).padding(horizontal = 22.dp, vertical = 16.dp)) {
+                            ProgressLine(seekTarget ?: position, duration, seekTarget != null, intro, credits, onSeek = { seekBy(it) })
+                            Spacer(Modifier.height(14.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GlassChip(tr("Von vorne"), { s.seek(0); touch() }, icon = Icons.Outlined.RestartAlt)
+                                    GlassChip(tr("Bildformat"), { menu = Menu.Format }, icon = Icons.Outlined.AspectRatio)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    GlassChip(null, { seekBy(-10_000) }, icon = Icons.Outlined.Replay10, height = 44.dp)
+                                    GlassChip(null, { togglePlay() }, icon = if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        height = 58.dp, modifier = Modifier.focusRequester(playFocus))
+                                    GlassChip(null, { seekBy(30_000) }, icon = Icons.Outlined.Forward30, height = 44.dp)
+                                    if (next != null) GlassChip(null, { next?.ratingKey?.let(playNext) }, icon = Icons.Outlined.SkipNext, height = 44.dp)
+                                }
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                                    GlassChip(null, { menu = Menu.Audio }, icon = Icons.Outlined.Audiotrack)
+                                    GlassChip(null, { menu = Menu.Subtitles }, icon = Icons.Outlined.ClosedCaption)
+                                    GlassChip(null, { menu = Menu.Quality }, icon = Icons.Outlined.HighQuality)
+                                    GlassChip(null, { menu = Menu.Engine }, icon = Icons.Outlined.Tune)
+                                }
                             }
                         }
                     }
                 }
+            }
+
+            // „Vorspann überspringen“ unten rechts
+            if (inIntro && !osd && menu == Menu.None) {
+                GlassChip(tr("Vorspann überspringen"), { intro?.let { s.seek(it.endMs) } }, icon = Icons.Outlined.SkipNext,
+                    height = 44.dp, fontSize = 15f,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = 56.dp).focusRequester(skipFocus))
+            }
+
+            // „Nächste Folge“ mit Countdown
+            val n = next
+            if (showNext && n != null && !osd && menu == Menu.None) {
+                NextCard(n, countdown, Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 48.dp),
+                    focus = nextFocus, onPlay = { n.ratingKey?.let(playNext) }, onDismiss = { nextDismissed = true })
+            }
+
+            // Vorschlag bei Stocken – nie automatisch umschalten
+            suggestQuality?.let { q ->
+                SuggestCard(q, Modifier.align(Alignment.TopCenter).padding(top = 40.dp),
+                    onAccept = { changeQuality(q) }, onDecline = { suggestQuality = null; suggestionDeclined = true })
             }
 
             error?.let { if (!(s.engineName == PlayerSettings.ENGINE_MEDIA3 && PlayerSettings.mpvSupported)) ErrorBox(tr("Wiedergabe fehlgeschlagen") + " ($it)", exit) }
@@ -363,32 +501,66 @@ class PlayerActivity : ComponentActivity() {
                 when (menu) {
                     Menu.Audio, Menu.Subtitles -> {
                         val kind = if (menu == Menu.Audio) TrackKind.Audio else TrackKind.Subtitle
-                        val tracks = remember(menu) { s.engine.tracks(kind) }
-                        val entries = buildList {
-                            if (kind == TrackKind.Subtitle) add(Triple<String?, String, Boolean>(null, tr("Aus"), tracks.none { it.selected }))
-                            tracks.forEach { add(Triple(it.id, it.label, it.selected)) }
-                        }
-                        SideMenu(if (kind == TrackKind.Audio) tr("Ton") else tr("Untertitel"), entries.map { it.second to it.third }) { i ->
-                            s.engine.select(kind, entries[i].first); menu = Menu.None
+                        val title = if (kind == TrackKind.Audio) tr("Ton") else tr("Untertitel")
+                        if (s.kbps == 0) {
+                            val tracks = remember(menu) { s.engine.tracks(kind) }
+                            val entries = buildList {
+                                if (kind == TrackKind.Subtitle) add(Triple<String?, String, Boolean>(null, tr("Aus"), tracks.none { it.selected }))
+                                tracks.forEach { add(Triple(it.id, it.label, it.selected)) }
+                            }
+                            SideMenu(title, entries.map { it.second to it.third }) { i ->
+                                s.engine.select(kind, entries[i].first); menu = Menu.None
+                            }
+                        } else {
+                            // Umgewandelter Stream: Spur auf dem Server wählen und neu anfordern
+                            val streams = if (kind == TrackKind.Audio) s.info.media.audio else s.info.media.subtitles
+                            val entries = buildList {
+                                if (kind == TrackKind.Subtitle) add(Triple<Long?, String, Boolean>(null, tr("Aus"), streams.none { it.selected }))
+                                streams.forEach { add(Triple(it.id, it.extendedDisplayTitle ?: it.displayTitle ?: it.language ?: "?", it.selected)) }
+                            }
+                            val scope = rememberCoroutineScope()
+                            SideMenu(title, entries.map { it.second to it.third }) { i ->
+                                val id = entries[i].first
+                                val audioId = if (kind == TrackKind.Audio) id else s.info.media.audio.firstOrNull { it.selected }?.id
+                                val subId = if (kind == TrackKind.Subtitle) id else s.info.media.subtitles.firstOrNull { it.selected }?.id
+                                menu = Menu.None
+                                scope.launch { plex.selectStreams(s.info, audioId, subId); s.startAt(s.position()) }
+                            }
                         }
                     }
                     Menu.Quality -> {
-                        val qs = PlayerSettings.REMOTE_QUALITIES
-                        SideMenu(tr("Qualität unterwegs"), qs.map { q -> qualityName(q) to (q == s.kbps) }) { i ->
-                            val pos = s.position()
-                            s.kbps = qs[i]; PlayerSettings.setRemoteKbps(this@PlayerActivity, qs[i])
-                            s.startAt(pos); menu = Menu.None
-                        }
+                        val orig = s.info.media.bitrate
+                        val qs = PlayerSettings.QUALITIES.filter { it == 0 || orig == null || it < orig }
+                        SideMenu(tr("Qualität"), qs.map { q ->
+                            val label = if (q == 0) PlayerSettings.qualityName(0) + (orig?.let { " · " + PlayerSettings.qualityName(it).substringBefore(" ·") } ?: "")
+                                else PlayerSettings.qualityName(q)
+                            label to (q == s.kbps)
+                        }) { i -> menu = Menu.None; changeQuality(qs[i]) }
                     }
+                    Menu.Format -> FormatMenu(s) { menu = Menu.None }
                     Menu.Engine -> {
-                        val names = buildList {
+                        val auto = remember { autoChoice(s.info) }
+                        val options = buildList {
+                            add(PlayerSettings.ENGINE_AUTO to tr("Automatisch") + " · " + (if (auto == PlayerSettings.ENGINE_MPV) "mpv" else "Android"))
                             if (PlayerSettings.mpvSupported) add(PlayerSettings.ENGINE_MPV to tr("mpv – alle Formate"))
                             add(PlayerSettings.ENGINE_MEDIA3 to tr("Android-Player (Media3)"))
                         }
-                        SideMenu(tr("Player"), names.map { it.second to (it.first == s.engineName) }) { i ->
-                            menu = Menu.None
-                            if (names[i].first != s.engineName) switchEngine(names[i].first)
-                        }
+                        EngineMenu(options, current = s.engineName, stored = PlayerSettings.titleEngine(ctx, s.info.titleKey), remember = rememberEngine, reason = s.reason,
+                            onRemember = { on ->
+                                rememberEngine = on
+                                PlayerSettings.setTitleEngine(ctx, s.info.titleKey, if (on) s.engineName else null)
+                            },
+                            onPick = { choice ->
+                                menu = Menu.None
+                                val target = if (choice == PlayerSettings.ENGINE_AUTO) {
+                                    PlayerSettings.setTitleEngine(ctx, s.info.titleKey, null); rememberEngine = false
+                                    auto
+                                } else {
+                                    if (rememberEngine) PlayerSettings.setTitleEngine(ctx, s.info.titleKey, choice)
+                                    choice
+                                }
+                                if (target != s.engineName) { tracksApplied = false; switchEngine(target) }
+                            })
                     }
                     Menu.None -> Unit
                 }
@@ -396,10 +568,17 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun qualityName(kbps: Int) = when (kbps) {
-        0 -> tr("Original (Direct Play)")
-        else -> "%d Mbit/s · %s".format(kbps / 1000, when { kbps >= 12000 -> "1080p"; kbps >= 4000 -> "720p"; else -> "480p" })
+    /** Was „Automatisch“ für diesen Titel wählen würde (ohne gemerkte Wahl und Grundeinstellung). */
+    private fun autoChoice(info: PlexPlayback): String {
+        val stored = PlayerSettings.titleEngine(this, info.titleKey)
+        val base = PlayerSettings.engine(this)
+        PlayerSettings.setTitleEngine(this, info.titleKey, PlayerSettings.ENGINE_AUTO)
+        val r = EngineChooser.choose(this, info).engine
+        PlayerSettings.setTitleEngine(this, info.titleKey, stored)
+        return if (base == PlayerSettings.ENGINE_AUTO || base == PlayerSettings.ENGINE_PLEX) r else r
     }
+
+    // ---------------------------------------------------------------- Bausteine
 
     @Composable
     private fun TopBar(s: PlaybackSession, position: Long, duration: Long, modifier: Modifier) {
@@ -408,37 +587,36 @@ class PlayerActivity : ComponentActivity() {
         val fmt = remember { DateFormat.getTimeInstance(DateFormat.SHORT, I18n.locale) }
         Row(
             modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
-                .padding(start = 56.dp, end = 56.dp, top = 32.dp, bottom = 60.dp),
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent)))
+                .padding(start = 56.dp, end = 56.dp, top = 30.dp, bottom = 56.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(item.displayTitle, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                item.episodeLine?.let { Text(it, color = Color.White.copy(alpha = 0.75f), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Text(item.displayTitle, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                item.episodeLine?.let { Text(it, color = MediaUi.Soft, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(6.dp))
-                Text(techLine(s), color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp)
+                Text(techLine(s), color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(fmt.format(now), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
                 if (duration > 0) Text(tr("Endet um %s").format(fmt.format(Date(now.time + (duration - position).coerceAtLeast(0)))),
-                    color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                    color = MediaUi.Soft.copy(alpha = 0.8f), fontSize = 13.sp)
             }
         }
     }
 
     private fun techLine(s: PlaybackSession): String {
-        val i = s.info
-        val res = i.resolution?.let { if (it.all(Char::isDigit)) "${it}p" else it.uppercase() }
+        val m = s.info.media
         return listOfNotNull(
-            if (s.kbps == 0) "Direct Play" else tr("Umgewandelt") + " · ${s.kbps / 1000} Mbit/s",
-            listOfNotNull(i.videoCodec?.uppercase(), res).joinToString(" ").ifBlank { null },
-            i.audioCodec?.uppercase(),
-            if (s.engineName == PlayerSettings.ENGINE_MPV) "mpv" else "Media3",
+            if (s.kbps == 0) "Direct Play" else tr("Umgewandelt") + " · " + PlayerSettings.qualityName(s.kbps),
+            listOfNotNull(m.resolutionLabel, m.hdr, m.videoCodec?.uppercase()).joinToString(" ").ifBlank { null },
+            (m.audio.firstOrNull { it.selected } ?: m.audio.firstOrNull())?.let { a -> listOfNotNull(codecName(a.codec), channelsName(a.channels)).joinToString(" ") },
+            (if (s.engineName == PlayerSettings.ENGINE_MPV) "mpv" else "Media3") + " (${s.reason})",
         ).joinToString("  ·  ")
     }
 
     @Composable
-    private fun ProgressLine(position: Long, duration: Long, seeking: Boolean, onSeek: (Long) -> Unit) {
+    private fun ProgressLine(position: Long, duration: Long, seeking: Boolean, intro: PlexMarker?, credits: PlexMarker?, onSeek: (Long) -> Unit) {
         val interaction = remember { MutableInteractionSource() }
         val focused by interaction.collectIsFocusedAsState()
         val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -456,15 +634,20 @@ class PlayerActivity : ComponentActivity() {
             Canvas(Modifier.fillMaxWidth().height(if (focused || seeking) 18.dp else 12.dp)) {
                 val h = if (focused || seeking) 6.dp.toPx() else 4.dp.toPx()
                 val y = size.height / 2
-                drawRoundRect(Color.White.copy(alpha = 0.25f), Offset(0f, y - h / 2), Size(size.width, h), androidx.compose.ui.geometry.CornerRadius(h / 2))
-                drawRoundRect(Glass.PlexOrange, Offset(0f, y - h / 2), Size(size.width * frac, h), androidx.compose.ui.geometry.CornerRadius(h / 2))
+                drawRoundRect(Color.White.copy(alpha = 0.25f), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h / 2))
+                // Vorspann und Abspann dezent markieren
+                if (duration > 0) for (mk in listOfNotNull(intro, credits)) {
+                    val x0 = size.width * mk.startMs / duration; val x1 = size.width * mk.endMs.coerceAtMost(duration) / duration
+                    drawRect(Color.White.copy(alpha = 0.25f), Offset(x0, y - h / 2), Size((x1 - x0).coerceAtLeast(2f), h))
+                }
+                drawRoundRect(MediaUi.Orange, Offset(0f, y - h / 2), Size(size.width * frac, h), CornerRadius(h / 2))
                 if (focused || seeking) drawCircle(Color.White, radius = 8.dp.toPx(), center = Offset(size.width * frac, y))
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth()) {
-                Text(time(position), color = Color.White, fontSize = 16.sp)
+                Text(time(position), color = Color.White, fontSize = 15.sp)
                 Spacer(Modifier.weight(1f))
-                Text("-" + time((duration - position).coerceAtLeast(0)), color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp)
+                Text("-" + time((duration - position).coerceAtLeast(0)), color = MediaUi.Soft, fontSize = 15.sp)
             }
         }
     }
@@ -475,56 +658,137 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OsdButton(icon: ImageVector, label: String?, big: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-        val interaction = remember { MutableInteractionSource() }
-        val focused by interaction.collectIsFocusedAsState()
-        val size = if (big) 72.dp else 52.dp
-        Row(
-            modifier.clip(RoundedCornerShape(size / 2))
-                .background(if (focused) Color.White else Color.White.copy(alpha = 0.12f))
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                .height(size).padding(horizontal = if (label != null && focused) 18.dp else 0.dp)
-                .then(if (label != null && focused) Modifier else Modifier.width(size)),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-        ) {
-            val c = if (focused) Color(0xFF111111) else Color.White
-            Icon(icon, label, tint = c, modifier = Modifier.size(if (big) 40.dp else 28.dp))
-            if (label != null && focused) {
-                Spacer(Modifier.width(8.dp))
-                Text(label, color = c, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    private fun MenuPanel(content: @Composable ColumnScope.() -> Unit) {
+        Column(
+            Modifier.padding(28.dp).fillMaxHeight().width(420.dp)
+                .clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.72f)).mediaGlass(RoundedCornerShape(22.dp)).padding(vertical = 24.dp, horizontal = 16.dp),
+            content = content,
+        )
+    }
+
+    /** Auswahl am rechten Rand im Glas-Stil. */
+    @Composable
+    private fun SideMenu(title: String, entries: List<Pair<String, Boolean>>, onPick: (Int) -> Unit) {
+        val first = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
+        MenuPanel {
+            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, bottom = 12.dp))
+            if (entries.isEmpty()) Text(tr("Keine Spuren vorhanden"), color = MediaUi.Dim, fontSize = 15.sp, modifier = Modifier.padding(12.dp).focusRequester(first).focusable())
+            val start = entries.indexOfFirst { it.second }.coerceAtLeast(0)
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                itemsIndexed(entries) { i, (label, selected) ->
+                    MenuRow(label, selected, if (i == start) Modifier.focusRequester(first) else Modifier) { onPick(i) }
+                }
             }
         }
     }
 
-    /** Auswahl am rechten Rand wie in der Plex-App. */
     @Composable
-    private fun SideMenu(title: String, entries: List<Pair<String, Boolean>>, onPick: (Int) -> Unit) {
-        val first = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-        Column(
-            Modifier.fillMaxHeight().width(440.dp).background(Color(0xF0141518)).padding(vertical = 36.dp, horizontal = 20.dp)
+    private fun MenuRow(label: String, selected: Boolean, modifier: Modifier = Modifier, trailing: String? = null, onClick: () -> Unit) {
+        val interaction = remember { MutableInteractionSource() }
+        val focused by interaction.collectIsFocusedAsState()
+        Row(
+            modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(if (focused) MediaUi.Focus else Color.Transparent)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, bottom = 16.dp))
-            if (entries.isEmpty()) Text(tr("Keine Spuren vorhanden"), color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp, modifier = Modifier.padding(12.dp))
-            val start = entries.indexOfFirst { it.second }.coerceAtLeast(0)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(entries) { i, (label, selected) ->
-                    val interaction = remember { MutableInteractionSource() }
-                    val focused by interaction.collectIsFocusedAsState()
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(if (focused) Color.White else Color.Transparent)
-                            .then(if (i == start) Modifier.focusRequester(first) else Modifier)
-                            .clickable(interactionSource = interaction, indication = null) { onPick(i) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.width(30.dp)) {
-                            if (selected) Icon(Icons.Outlined.Check, null, tint = if (focused) Color(0xFF111111) else Glass.PlexOrange, modifier = Modifier.size(22.dp))
-                        }
-                        Text(label, color = if (focused) Color(0xFF111111) else Color.White, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
+            Box(Modifier.width(30.dp)) {
+                if (selected) Icon(Icons.Outlined.Check, null, tint = if (focused) MediaUi.FocusText else MediaUi.Orange, modifier = Modifier.size(20.dp))
+            }
+            Text(label, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            trailing?.let { Text(it, color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 14.sp) }
+        }
+    }
+
+    /** Bildformat: Original, Füllen, Strecken, Zoom (◀ ▶ stufenlos). Gilt für den ganzen Film bzw. die Serie. */
+    @Composable
+    private fun FormatMenu(s: PlaybackSession, onClose: () -> Unit) {
+        val first = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
+        MenuPanel {
+            Text(tr("Bildformat"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+            Text(tr("Gilt für diesen Film bzw. die ganze Serie"), color = MediaUi.Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 12.dp))
+            listOf(
+                VideoFit.Original to tr("Original – mit Balken"),
+                VideoFit.Fill to tr("Füllen – ohne Balken, Rand abgeschnitten"),
+                VideoFit.Stretch to tr("Strecken – ganzer Bildschirm, verzerrt"),
+            ).forEach { (fit, label) ->
+                MenuRow(label, s.fit == fit, if (s.fit == fit) Modifier.focusRequester(first) else Modifier) {
+                    s.fit = fit; s.zoom = 1f; s.applyFit(); onClose()
                 }
+            }
+            // Stufenloser Zoom: ◀ ▶ ändert sofort sichtbar, OK schließt
+            val interaction = remember { MutableInteractionSource() }
+            val focused by interaction.collectIsFocusedAsState()
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (focused) MediaUi.Focus else Color.Transparent)
+                    .then(if (s.fit == VideoFit.Zoom) Modifier.focusRequester(first) else Modifier)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val step = when (ev.key) { Key.DirectionLeft -> -0.02f; Key.DirectionRight -> 0.02f; else -> return@onPreviewKeyEvent false }
+                        val base = if (s.fit == VideoFit.Zoom) s.zoom else 1f
+                        s.fit = VideoFit.Zoom; s.zoom = (base + step).coerceIn(1f, 1.6f); s.applyFit()
+                        true
+                    }
+                    .clickable(interactionSource = interaction, indication = null) { if (s.fit != VideoFit.Zoom) { s.fit = VideoFit.Zoom; s.applyFit() }; onClose() }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(30.dp)) {
+                    if (s.fit == VideoFit.Zoom) Icon(Icons.Outlined.Check, null, tint = if (focused) MediaUi.FocusText else MediaUi.Orange, modifier = Modifier.size(20.dp))
+                }
+                Text(tr("Zoom  ◀ ▶"), color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text("%d %%".format(((if (s.fit == VideoFit.Zoom) s.zoom else 1f) * 100).toInt()), color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+
+    @Composable
+    private fun EngineMenu(options: List<Pair<String, String>>, current: String, stored: String?, remember: Boolean, reason: String,
+                           onRemember: (Boolean) -> Unit, onPick: (String) -> Unit) {
+        val first = androidx.compose.runtime.remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
+        MenuPanel {
+            Text(tr("Player"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+            Text(tr("Jetzt: %s").format((if (current == PlayerSettings.ENGINE_MPV) "mpv" else "Android") + " – " + reason),
+                color = MediaUi.Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 12.dp))
+            val active = stored?.takeIf { it != PlayerSettings.ENGINE_AUTO } ?: PlayerSettings.ENGINE_AUTO
+            options.forEach { (key, label) ->
+                MenuRow(label, key == active, if (key == active) Modifier.focusRequester(first) else Modifier) { onPick(key) }
+            }
+            Spacer(Modifier.height(10.dp))
+            MenuRow(tr("Für diesen Titel merken"), false, trailing = if (remember) tr("An") else tr("Aus")) { onRemember(!remember) }
+        }
+    }
+
+    @Composable
+    private fun NextCard(n: PlexMediaItem, countdown: Int, modifier: Modifier, focus: FocusRequester, onPlay: () -> Unit, onDismiss: () -> Unit) {
+        Column(modifier.width(400.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(18.dp)) {
+            Kicker(tr("Nächste Folge in %d s").format(countdown))
+            Spacer(Modifier.height(6.dp))
+            Text(n.episodeLine ?: n.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip(tr("Jetzt abspielen"), onPlay, icon = Icons.Outlined.PlayArrow, modifier = Modifier.focusRequester(focus))
+                GlassChip(tr("Abspann ansehen"), onDismiss)
+            }
+        }
+    }
+
+    @Composable
+    private fun SuggestCard(kbps: Int, modifier: Modifier, onAccept: () -> Unit, onDecline: () -> Unit) {
+        val f = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
+        Column(modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.4f)).padding(20.dp)) {
+            Text(tr("Die Wiedergabe stockt."), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Text(tr("Auf %s umwandeln lassen? Das Bild wird etwas schlechter, läuft aber flüssig.").format(PlayerSettings.qualityName(kbps)),
+                color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip(tr("Umwandeln"), onAccept, icon = Icons.Outlined.HighQuality, modifier = Modifier.focusRequester(f))
+                GlassChip(tr("Original behalten"), onDecline)
             }
         }
     }
@@ -532,28 +796,13 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun ErrorBox(text: String, onClose: () -> Unit) {
         val f = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { f.requestFocus() } }
+        LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-            Column(Modifier.width(560.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1C1D21)).padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(text, color = Color.White, fontSize = 19.sp)
+            Column(Modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(text, color = Color.White, fontSize = 18.sp)
                 Spacer(Modifier.height(20.dp))
-                val interaction = remember { MutableInteractionSource() }
-                val focused by interaction.collectIsFocusedAsState()
-                Box(Modifier.focusRequester(f).clip(RoundedCornerShape(24.dp)).background(if (focused) Glass.PlexOrange else Color.White.copy(alpha = 0.12f))
-                    .clickable(interactionSource = interaction, indication = null, onClick = onClose).padding(horizontal = 28.dp, vertical = 12.dp)) {
-                    Text(tr("Zurück"), color = if (focused) Color(0xFF111111) else Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                }
+                GlassChip(tr("Zurück"), onClose, modifier = Modifier.focusRequester(f))
             }
-        }
-    }
-
-    @Composable
-    private fun Spinner(modifier: Modifier) {
-        val t = rememberInfiniteTransition(label = "spin")
-        val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "a")
-        Canvas(modifier.size(56.dp)) {
-            drawArc(Glass.PlexOrange, angle, 270f, false, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
         }
     }
 }

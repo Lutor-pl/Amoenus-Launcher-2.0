@@ -1,0 +1,176 @@
+// Amoenus Launcher
+// Copyright © 2026 Lutor (https://github.com/Lutor-pl)
+
+package app.amoenus.launcher
+
+import android.graphics.Bitmap
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+
+/** Farben und Formen der Mediatheken-Oberfläche (Amoenus-Glas). */
+object MediaUi {
+    val Focus = Color(0xFFF2F3F5)
+    val FocusText = Color(0xFF16181C)
+    val Soft = Color(0xFFD9DCE0)
+    val Dim = Color(0xFF969CA4)
+    val Orange = Glass.PlexOrange
+    val Bg = Color(0xFF12161C)
+    val Chip = RoundedCornerShape(12.dp)
+    val Card = RoundedCornerShape(10.dp)
+    val Panel = RoundedCornerShape(18.dp)
+}
+
+/**
+ * Glasfläche über dem weichen Hintergrund: heller Schleier, Glanz von oben, helle Kante.
+ * (Die Mediatheken haben ihren eigenen, bereits unscharfen Hintergrund – keine Bildschirmaufnahme nötig.)
+ */
+fun Modifier.mediaGlass(shape: Shape = MediaUi.Panel, strength: Float = 1f): Modifier = this
+    .clip(shape)
+    .drawBehind {
+        drawRect(Color.White.copy(alpha = 0.11f * strength))
+        drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.10f * strength), 0.4f to Color.Transparent))
+    }
+    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.12f))), shape)
+
+/** Glasknopf: ausgewählt fast weiß mit dunkler Schrift (wie „Aktualisieren“ und die Fenster-Zeilen). */
+@Composable
+fun GlassChip(
+    text: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    selected: Boolean = false,
+    height: Dp = 34.dp,
+    fontSize: Float = 13f,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val bg = when { focused -> MediaUi.Focus; selected -> Color.White.copy(alpha = 0.26f); else -> Color.White.copy(alpha = 0.12f) }
+    val fg = if (focused) MediaUi.FocusText else Color.White
+    Row(
+        modifier
+            .height(height)
+            .clip(RoundedCornerShape(height / 2))
+            .background(bg)
+            .border(1.dp, if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.28f), RoundedCornerShape(height / 2))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = if (text == null) 0.dp else 14.dp)
+            .then(if (text == null) Modifier.width(height) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size((height.value * 0.5f).dp))
+        if (text != null) {
+            if (icon != null) Spacer(Modifier.width(7.dp))
+            Text(text, color = fg, fontSize = fontSize.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+/** Ladekreis in Plex-Orange. */
+@Composable
+fun MediaSpinner(modifier: Modifier = Modifier, size: Dp = 48.dp) {
+    val t = rememberInfiniteTransition(label = "spin")
+    val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "a")
+    Canvas(modifier.size(size)) {
+        drawArc(MediaUi.Orange, angle, 270f, false, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+/** Dünner Fortschrittsbalken (orange auf dunklem Grund). */
+@Composable
+fun ProgressBar(progress: Float, modifier: Modifier = Modifier, color: Color = MediaUi.Orange) {
+    Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.25f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(color))
+    }
+}
+
+/** Bild vom Plex-Server mit sanftem Einblenden. */
+@Composable
+fun PlexImage(
+    images: ImageSource,
+    path: String?,
+    w: Int,
+    h: Int,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    placeholder: Color = Color.White.copy(alpha = 0.07f),
+) {
+    val bmp by produceState<Bitmap?>(images.cached(path, w, h), path, w, h) { value = images.load(path, w, h) }
+    Box(modifier.background(placeholder)) {
+        Crossfade(bmp, animationSpec = tween(250), label = "img") { b ->
+            if (b != null) Image(b.asImageBitmap(), null, contentScale = contentScale, filterQuality = FilterQuality.Low, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** Kleines Technik-Abzeichen („4K“, „HDR10“, „Dolby Digital+ 5.1“ …). */
+@Composable
+fun TechBadge(text: String) {
+    Text(text, color = MediaUi.Soft, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+        modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+}
+
+/** Kleiner Schriftzug über Titeln („SERIE · 3 STAFFELN“). */
+@Composable
+fun Kicker(text: String, color: Color = MediaUi.Orange) {
+    Text(text.uppercase(I18n.locale), style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = color), maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** Fokus-Rahmen für Bildkacheln (Poster, Folgen): leicht größer und heller Rand. */
+@Composable
+fun Modifier.focusFrame(focused: Boolean, shape: Shape = MediaUi.Card): Modifier {
+    val s by animateFloatAsState(if (focused) 1.06f else 1f, tween(150), label = "fs")
+    return this.scale(s).then(if (focused) Modifier.border(2.5.dp, MediaUi.Focus, shape) else Modifier)
+}
+
+/** Weicher Bildschirm-Hintergrund aus einem (klein geladenen, dadurch unscharfen) Bild. */
+@Composable
+fun SoftBackdrop(images: ImageSource, path: String?, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().background(MediaUi.Bg)) {
+        if (path != null) PlexImage(images, path, 96, 54, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        Box(Modifier.fillMaxSize().drawBehind {
+            drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)), center = Offset(size.width * 0.7f, size.height * 0.2f), radius = size.width * 0.9f))
+        })
+    }
+}

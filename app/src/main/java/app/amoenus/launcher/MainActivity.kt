@@ -200,6 +200,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = { panel = Panel.Settings },
                             onOpenPlexItem = ::playPlexItem,
                             onPlayPlexItem = ::playPlexItem,
+                            onOpenMedia = { safeStart(Intent(this@MainActivity, MediaActivity::class.java)) },
                             onRefreshPlex = { scope.launch { plex.refresh() } },
                             onVoiceSearch = ::voiceSearch,
                             onOpenInputs = { panel = Panel.Inputs },

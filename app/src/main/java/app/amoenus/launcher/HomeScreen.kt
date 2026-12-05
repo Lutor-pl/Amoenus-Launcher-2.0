@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Dehaze
 import androidx.compose.material.icons.automirrored.outlined.Input
 import androidx.compose.material.icons.outlined.Mic
@@ -143,6 +144,7 @@ fun HomeScreen(
     onOpenPlexItem: (PlexMediaItem) -> Unit,
     onPlayPlexItem: (PlexMediaItem) -> Unit,
     onRefreshPlex: () -> Unit,
+    onOpenMedia: () -> Unit = {},
     onVoiceSearch: () -> Unit = {},
     onOpenInputs: () -> Unit = {},
     reorderPkg: String? = null,
@@ -229,6 +231,7 @@ fun HomeScreen(
                 Column(Modifier.align(Alignment.BottomCenter)) {
                     Dock(
                         state, dockFocus, onLaunch, onMenu, onOpenAllApps, reorderPkg, onReorderMove, onReorderDone,
+                        showMedia = plex.configured, onOpenMedia = onOpenMedia,
                         upTarget = if (showBanner) bannerFocus else gearFocus,
                         downTarget = if (showContinue) continueFocus else null,
                         leftTarget = gearFocus,
@@ -694,6 +697,8 @@ private fun Dock(
     upTarget: FocusRequester,
     downTarget: FocusRequester?,
     leftTarget: FocusRequester,
+    showMedia: Boolean = false,
+    onOpenMedia: () -> Unit = {},
 ) {
     val favorites = state.favoriteApps()
     // ◀ auf der ersten Kachel führt gezielt zu den Einstellungen (Statusleiste), nicht zur Seite „Weiterschauen“;
@@ -721,7 +726,8 @@ private fun Dock(
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         // Kachelbreite nach der eingestellten Anzahl, damit die Leiste beim Hinzufügen nur wächst
         val gap = if (slots >= 7) 12.dp else 16.dp
-        val tiles = slots + 1
+        // + „Alle Apps“ und, mit Plex, die feste Kachel „Mediatheken“ ganz links
+        val tiles = slots + 1 + (if (showMedia) 1 else 0)
         val tileWidth = ((maxWidth - DockPadH * 2 - gap * (tiles - 1)) / tiles).coerceAtMost(150.dp)
         // Festes Design der Leiste (unabhängig von „Darstellung“): halbdunkles Glas, 40 % Deckkraft,
         // ohne Rahmen und Schatten, zu allen Seiten weich in das Hintergrundbild auslaufend.
@@ -752,14 +758,24 @@ private fun Dock(
                     true
                 },
         ) {
+            if (showMedia) {
+                // Feste erste Kachel: öffnet die Mediatheken (eigene Plex-Oberfläche); nicht verschiebbar
+                // Startfokus bleibt auf der ersten App wie bisher; ◀ dort führt zu dieser Kachel
+                DockTile(onClick = onOpenMedia, modifier = Modifier.width(tileWidth).let { if (favorites.isEmpty()) it.focusRequester(firstFocus) else it }.then(leftEdge)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(if (tileWidth < 100.dp) 20.dp else 24.dp))
+                        if (tileWidth >= 100.dp) Text(tr("Mediatheken"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
             favorites.forEachIndexed { slot, app ->
-                val tile = Modifier.width(tileWidth).focusRequester(requesters[slot]).let { if (slot == 0) it.focusRequester(firstFocus).then(leftEdge) else it }
+                val tile = Modifier.width(tileWidth).focusRequester(requesters[slot]).let { if (slot == 0) it.focusRequester(firstFocus).then(if (showMedia) Modifier else leftEdge) else it }
                 AppCard(
                     app = app, onClick = { onLaunch(app) }, onMenu = { onMenu(app) },
                     modifier = if (app.packageName == reorderPkg) tile.border(4.dp, Color.White, TileShape) else tile,
                 )
             }
-            val allMod = Modifier.width(tileWidth).focusRequester(allAppsFocus).let { if (favorites.isEmpty()) it.focusRequester(firstFocus).then(leftEdge) else it }.then(rightEdge)
+            val allMod = Modifier.width(tileWidth).focusRequester(allAppsFocus).let { if (favorites.isEmpty() && !showMedia) it.focusRequester(firstFocus).then(leftEdge) else it }.then(rightEdge)
             DockTile(onClick = onOpenAllApps, modifier = allMod) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AppsGridIcon(if (tileWidth < 100.dp) 20.dp else 24.dp)
