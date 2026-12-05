@@ -40,9 +40,9 @@ class FakeSource : MediaSource {
         grandparentThumb = null, index = null, parentIndex = null, slug = null, grandparentSlug = null))
 
     val shows = listOf("Nordlicht", "Kaltes Ufer", "Hafenwache", "Die Brücke im Nebel", "Sandbank", "Inselfunk", "Leuchtfeuer", "Gezeiten")
-        .mapIndexed { i, t -> item("s$i", "show", t) { it.copy(leafCount = 10, viewedLeafCount = i % 3 * 3, childCount = 3) } }
+        .mapIndexed { i, t -> item("s$i", "show", t) { it.copy(leafCount = 10, viewedLeafCount = i % 3 * 3, childCount = 3, guid = "plex://show/s$i") } }
     val movies = listOf("Der stille Hafen", "Sturmnacht", "Nordwind", "Grauzone", "Die letzte Fähre", "Ebbe und Flut", "Polarlicht", "Kiellinie", "Möwenschrei")
-        .mapIndexed { i, t -> item("m$i", "movie", t) { it.copy(viewCount = if (i % 4 == 0) 1 else 0, duration = (90 + i * 7) * 60000L) } }
+        .mapIndexed { i, t -> item("m$i", "movie", t) { it.copy(viewCount = if (i % 4 == 0) 1 else 0, duration = (90 + i * 7) * 60000L, guid = "plex://movie/m$i") } }
     fun episode(season: Int, n: Int) = item("e${season}_$n", "episode", listOf("Ebbe", "Der Leuchtturm", "Sturmwarnung", "Rückkehr", "Nebelbank", "Flut", "Funkstille", "Treibgut")[(n - 1) % 8]) {
         it.copy(grandparentTitle = "Nordlicht", grandparentRatingKey = "s0", parentRatingKey = "season$season", index = n, parentIndex = season,
             grandparentArt = "/a/s0", viewCount = if (n < 4) 1 else 0, viewOffset = if (n == 4) 21 * 60000L else null)
@@ -74,6 +74,10 @@ class FakeSource : MediaSource {
     override suspend fun similar(ratingKey: String) = movies.filter { it.ratingKey != ratingKey }
     override suspend fun search(query: String) = listOf(PlexHub("show", "Serien", shows.take(2)), PlexHub("movie", "Filme", movies.take(4)))
     override suspend fun setWatched(ratingKey: String, watched: Boolean): Boolean { calls += "watched $ratingKey $watched"; return true }
+    val wl = mutableSetOf("plex://movie/m2")
+    override suspend fun watchlist() = movies.filter { it.guid in wl } to 1
+    override suspend fun watchlistGuids() = wl.toSet()
+    override suspend fun setWatchlist(item: PlexMediaItem, on: Boolean): Boolean { item.guid?.let { if (on) wl += it else wl -= it }; calls += "wl ${item.guid} $on"; return true }
     override suspend fun mediaInfo(ratingKey: String) = PlexMediaInfo(
         container = "mkv", videoCodec = "hevc", videoResolution = "4k", width = 3840, height = 1608, aspectRatio = 2.39,
         bitrate = 28400, size = 9_800_000_000,
@@ -240,6 +244,21 @@ class MediaUiTest {
             n.config.toString().let { it.contains("Infos zur Datei") || it.contains("gesehen") || it.contains("Player") || it.contains("Plex-App") }
         }
         assertTrue("Fokus hat den Dialog verlassen", focusedInDialog)
+    }
+
+    @Test fun watchlist() {
+        val src = FakeSource()
+        start(MediaRoute.Detail(src.movies[3]), src)
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        rule.onNodeWithText("Watchlist").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        shot("16-detail-watchlist")
+        assertTrue("nicht hinzugefügt: ${src.calls}", "plex://movie/m3" in src.wl)
+    }
+
+    @Test fun watchlistPage() {
+        start(MediaRoute.Watchlist)
+        shot("17-watchlist")
     }
 
     @Test fun search() {

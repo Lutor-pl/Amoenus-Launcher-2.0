@@ -9,6 +9,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 /**
  * „Mediatheken“: eigene Oberfläche für den Plex-Server im Amoenus-Glasdesign – Startseite mit Reihen,
@@ -92,16 +94,31 @@ class MediaActivity : ComponentActivity() {
         if (level >= TRIM_MEMORY_UI_HIDDEN) images.clear()
     }
 
+    /**
+     * Abspielen: eingebauter Player – oder die unter „Player-Auswahl“ gewählte App. Die Plex-App bekommt ihren
+     * eigenen Link, andere Player (VLC, Kodi …) die Originaldatei vom Server samt Startposition.
+     */
     private fun play(ratingKey: String, startMs: Long) {
-        if (PlayerSettings.engine(this) == PlayerSettings.ENGINE_PLEX) {
-            plex.deepLink(PlexMediaItem(key = "/library/metadata/$ratingKey", ratingKey = ratingKey, type = "episode", title = "", summary = null,
-                year = null, contentRating = null, rating = null, genres = emptyList(), duration = null, viewOffset = null, addedAt = null,
-                thumb = null, art = null, grandparentTitle = null, grandparentArt = null, grandparentThumb = null, index = null,
-                parentIndex = null, slug = null, grandparentSlug = null))?.let { link ->
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(PLEX_APP)) }.onSuccess { return }
-            }
+        val ext = PlayerSettings.externalApp(this)
+        if (ext == null) { PlayerActivity.start(this, ratingKey, startMs); return }
+        lifecycleScope.launch {
+            val ok = runCatching {
+                if (ext == PLEX_APP) {
+                    val item = library.item(ratingKey) ?: error("kein Titel")
+                    val link = plex.deepLink(item) ?: error("kein Link")
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(PLEX_APP))
+                } else {
+                    val p = plex.playback(ratingKey) ?: error("keine Datei")
+                    val pos = if (startMs >= 0) startMs else p.viewOffset
+                    startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(plex.directUrl(p)), "video/*").setPackage(ext)
+                        .putExtra("title", p.item.displayTitle)
+                        .putExtra("position", pos.toInt())          // MX Player, Just Player, VLC
+                        .putExtra("from_start", startMs == 0L))
+                }
+            }.isSuccess
+            // App fehlt oder kann es nicht → eingebauter Player
+            if (!ok) PlayerActivity.start(this@MediaActivity, ratingKey, startMs)
         }
-        PlayerActivity.start(this, ratingKey, startMs)
     }
 
     private fun openInPlexApp(item: PlexMediaItem) {

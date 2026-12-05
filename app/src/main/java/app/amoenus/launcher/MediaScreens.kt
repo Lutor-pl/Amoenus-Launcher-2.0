@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
@@ -78,6 +80,7 @@ sealed interface MediaRoute {
     val id: String
     data object Home : MediaRoute { override val id = "home" }
     data object Search : MediaRoute { override val id = "search" }
+    data object Watchlist : MediaRoute { override val id = "watchlist" }
     data class Section(val section: PlexSection) : MediaRoute { override val id = "sec:${section.key}" }
     data class Detail(val item: PlexMediaItem, val focusEpisode: String? = null) : MediaRoute { override val id = "det:${item.ratingKey}" }
 }
@@ -172,6 +175,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                         when (top) {
                             MediaRoute.Home -> HomePage(sections!!)
                             MediaRoute.Search -> SearchPage()
+                            MediaRoute.Watchlist -> WatchlistPage()
                             is MediaRoute.Section -> SectionPage(top.section)
                             is MediaRoute.Detail -> DetailPage(top.item, top.focusEpisode)
                         }
@@ -204,6 +208,7 @@ private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boo
     val entries = buildList {
         add(Triple(MediaRoute.Search as MediaRoute, tr("Suche"), Icons.Outlined.Search))
         add(Triple(MediaRoute.Home as MediaRoute, tr("Startseite"), Icons.Outlined.Home))
+        add(Triple(MediaRoute.Watchlist as MediaRoute, tr("Watchlist"), Icons.Outlined.BookmarkBorder))
         sections.forEach { add(Triple(MediaRoute.Section(it) as MediaRoute, it.title, if (it.isShows) Icons.Outlined.Tv else Icons.Outlined.Movie)) }
     }
     Box(Modifier.fillMaxHeight().width(width)) {
@@ -216,7 +221,7 @@ private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boo
             Text(if (open) tr("Mediatheken") else "", color = MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, modifier = Modifier.padding(start = 14.dp, bottom = 14.dp).height(22.dp))
             entries.forEachIndexed { i, (route, label, icon) ->
-                if (i == 2) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = if (open) 0.18f else 0f)))
+                if (i == 3) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = if (open) 0.18f else 0f)))
                 MenuItem(label, icon, open, selected = route.id == currentKey, canEnter = canEnter) { onPick(route) }
             }
         }
@@ -643,6 +648,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
     var moreOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
     var watchedOverride by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var onWatchlist by remember { mutableStateOf<Boolean?>(null) }
     val isShowPage = start.isShow || start.isSeason || start.isEpisode
 
     // Laden: Serie mit Staffeln und der passenden Folge – oder Film mit ähnlichen Titeln
@@ -677,6 +683,13 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
         }
     }
     val current = focused ?: main
+    // Steht der Film bzw. die Serie auf der Watchlist?
+    LaunchedEffect(main.guid) {
+        val g = main.guid ?: return@LaunchedEffect
+        @Suppress("UNCHECKED_CAST")
+        val set = (env.cache["watchlist.guids"] as Set<String>?) ?: env.source.watchlistGuids()?.also { env.cache["watchlist.guids"] = it }
+        onWatchlist = set?.contains(g)
+    }
     // Technik der gewählten Folge bzw. des Films (kurz verzögert, damit schnelles Blättern nicht bremst)
     LaunchedEffect(current.ratingKey) {
         info = null
@@ -739,6 +752,19 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                         val k = key ?: return@GlassChip
                         scope.launch { if (env.source.setWatched(k, !watched)) watchedOverride = watchedOverride + (k to !watched) }
                     }, icon = if (watched) Icons.Outlined.Check else Icons.Outlined.VisibilityOff, selected = watched, modifier = Modifier.remembered(mem, "btn/watched"))
+                    if (main.guid != null) GlassChip(tr("Watchlist"), {
+                        val on = onWatchlist != true
+                        scope.launch {
+                            if (env.source.setWatchlist(main, on)) {
+                                onWatchlist = on
+                                @Suppress("UNCHECKED_CAST")
+                                val set = (env.cache["watchlist.guids"] as Set<String>?).orEmpty()
+                                env.cache["watchlist.guids"] = if (on) set + main.guid!! else set - main.guid!!
+                                env.cache.remove("watchlist.items")
+                            }
+                        }
+                    }, icon = if (onWatchlist == true) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, selected = onWatchlist == true,
+                        modifier = Modifier.remembered(mem, "btn/watchlist"))
                     GlassChip(null, { moreOpen = true }, icon = Icons.Outlined.MoreHoriz, modifier = Modifier.remembered(mem, "btn/more"))
                 }
             }
@@ -907,6 +933,48 @@ private fun InfoLine(label: String, value: String) {
 private fun formatSize(bytes: Long): String = when {
     bytes >= 1L shl 30 -> String.format(I18n.locale, "%.1f GB", bytes / (1L shl 30).toDouble())
     else -> String.format(I18n.locale, "%.0f MB", bytes / (1L shl 20).toDouble())
+}
+
+// ================================================================================== Watchlist
+
+@Composable
+private fun WatchlistPage() {
+    val env = LocalMedia.current
+    val mem = env.memory("watchlist")
+    @Suppress("UNCHECKED_CAST")
+    var data by remember { mutableStateOf(env.cache["watchlist.items"] as Pair<List<PlexMediaItem>, Int>?) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(env.refreshTick) {
+        if (data != null) return@LaunchedEffect
+        val d = env.source.watchlist()
+        if (d == null) failed = true else { data = d; env.cache["watchlist.items"] = d }
+    }
+    LaunchedEffect(data) { data?.first?.firstOrNull()?.let { delay(120); mem.restore("w/${it.ratingKey}") } }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Watchlist"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            data?.let { (items, missing) ->
+                Text(listOfNotNull(if (items.size == 1) tr("1 Titel") else tr("%d Titel").format(items.size),
+                    if (missing > 0) tr("%d nicht auf deinem Server").format(missing) else null).joinToString(" · "), color = MediaUi.Dim, fontSize = 12.sp)
+            }
+        }
+        val d = data
+        when {
+            failed -> Text(tr("Die Watchlist konnte nicht geladen werden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp))
+            d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
+            d.first.isEmpty() -> Text(tr("Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen."),
+                color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp, end = 36.dp))
+            else -> LazyVerticalGrid(
+                GridCells.Fixed(7), contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 30.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                itemsIndexed(d.first, key = { _, it -> it.ratingKey ?: it.key }) { _, it ->
+                    PosterCard(it, Dp.Unspecified, Modifier.fillMaxWidth().remembered(mem, "w/${it.ratingKey}"),
+                        onFocus = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
+                }
+            }
+        }
+    }
 }
 
 // ================================================================================== Suche

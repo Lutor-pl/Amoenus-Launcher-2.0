@@ -72,6 +72,8 @@ data class PlexMediaItem(
     val audioChannels: Int? = null,
     val originallyAvailableAt: String? = null,
     val librarySectionId: String? = null,
+    /** Plex-weite Kennung („plex://movie/…“) – für die Watchlist im Plex-Konto. */
+    val guid: String? = null,
 ) {
     val isSeason get() = type == "season"
     /** Gesehen: Film/Folge mindestens einmal ganz, Serie/Staffel alle Folgen. */
@@ -149,6 +151,7 @@ data class PlexMediaItem(
                 audioChannels = m.optJSONArray("Media")?.optJSONObject(0)?.int("audioChannels") ?: m.int("audioChannels"),
                 originallyAvailableAt = m.str("originallyAvailableAt"),
                 librarySectionId = m.str("librarySectionID"),
+                guid = m.str("guid"),
             )
         }
     }
@@ -169,6 +172,7 @@ data class PlexPlayback(
     val viewOffset: Long,
     val media: PlexMediaInfo,
     val markers: List<PlexMarker> = emptyList(),
+    val chapters: List<PlexChapter> = emptyList(),
     /** Kennung dieser Wiedergabe (X-Plex-Session-Identifier). */
     val session: String = java.util.UUID.randomUUID().toString(),
 ) {
@@ -455,7 +459,7 @@ class PlexEngine(private val context: Context) {
     suspend fun playback(ratingKey: String): PlexPlayback? = withContext(Dispatchers.IO) {
         runCatching {
             if (!ensureServer()) return@runCatching null
-            val m = get("/library/metadata/$ratingKey?includeMarkers=1").optJSONObject("MediaContainer")!!.optJSONArray("Metadata")!!.getJSONObject(0)
+            val m = get("/library/metadata/$ratingKey?includeMarkers=1&includeChapters=1").optJSONObject("MediaContainer")!!.optJSONArray("Metadata")!!.getJSONObject(0)
             val media = m.optJSONArray("Media")!!.getJSONObject(0)
             val part = media.optJSONArray("Part")!!.getJSONObject(0)
             val info = PlexLibrary.parseMedia(m)!!
@@ -466,7 +470,7 @@ class PlexEngine(private val context: Context) {
                 resolution = info.videoResolution, bitrate = info.bitrate,
                 duration = m.optLong("duration").takeIf { it > 0 } ?: media.optLong("duration"),
                 viewOffset = m.optLong("viewOffset"),
-                media = info, markers = PlexLibrary.parseMarkers(m),
+                media = info, markers = PlexLibrary.parseMarkers(m), chapters = PlexLibrary.parseChapters(m),
             )
         }.getOrNull()
     }
@@ -652,6 +656,13 @@ class PlexEngine(private val context: Context) {
     internal fun call(path: String, method: String = "GET"): Int {
         val c = open("$serverUrl$path", accessToken, 10_000).apply { requestMethod = method }
         return try { c.responseCode } finally { c.disconnect() }
+    }
+
+    /** Anfrage an Plex Discover (Watchlist im Plex-Konto) mit dem Konto-Token. */
+    internal fun discover(path: String, method: String = "GET"): JSONObject? {
+        val t = token ?: return null
+        val c = open("https://discover.provider.plex.tv$path", t, 12_000).apply { requestMethod = method }
+        return if (method == "GET") JSONObject(read(c)) else { try { c.responseCode } finally { c.disconnect() }; JSONObject() }
     }
 
     /** Server sicher bereit (nach Neustart der Box ohne Abgleich). */

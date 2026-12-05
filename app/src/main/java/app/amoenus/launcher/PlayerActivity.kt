@@ -40,12 +40,14 @@ import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -93,6 +95,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private lateinit var plex: PlexEngine
+    private val images by lazy { PlexImages(this, PlexLibrary(plex)) }
     private val session = mutableStateOf<PlaybackSession?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -315,9 +318,11 @@ class PlayerActivity : ComponentActivity() {
         val skipFocus = remember { FocusRequester() }
         val nextFocus = remember { FocusRequester() }
 
-        val intro = s.info.markers.firstOrNull { it.type == "intro" }
+        val introMode = remember { PlayerSettings.introMode(ctx) }
+        var introSkipped by remember { mutableStateOf(false) }
+        val intro = s.info.markers.firstOrNull { it.type == "intro" }?.takeIf { introMode != "off" }
         val credits = s.info.markers.firstOrNull { it.type == "credits" }
-        val inIntro = intro != null && position >= intro.startMs && position < intro.endMs - 1500
+        val inIntro = introMode == "button" && intro != null && position >= intro.startMs && position < intro.endMs - 1500
         val showNext = next != null && !nextDismissed && duration > 0 &&
             (position >= (credits?.startMs ?: Long.MAX_VALUE) || duration - position <= 30_000)
 
@@ -377,6 +382,10 @@ class PlayerActivity : ComponentActivity() {
                 // Android-Player scheitert am Format → mpv übernimmt an derselben Stelle
                 if (error != null && s.engineName == PlayerSettings.ENGINE_MEDIA3 && PlayerSettings.mpvSupported && !autoSwitched) {
                     autoSwitched = true; error = null; tracksApplied = false; switchEngine(PlayerSettings.ENGINE_MPV)
+                }
+                // Vorspann automatisch überspringen (einmal pro Folge; zurückspulen in den Vorspann bleibt möglich)
+                if (introMode == "auto" && !introSkipped && intro != null && position >= intro.startMs && position < intro.endMs - 1500) {
+                    introSkipped = true; s.seek(intro.endMs)
                 }
                 // Nächste Folge rechtzeitig nachladen
                 if (!nextLoaded && s.info.item.isEpisode && duration > 0 && duration - position < 120_000) {
@@ -493,6 +502,7 @@ class PlayerActivity : ComponentActivity() {
                                     GlassChip(null, { menu = Menu.Engine }, icon = Icons.Outlined.Tune)
                                 }
                             }
+                            if (s.info.chapters.size > 1) Chapters(s.info.chapters, position, onPick = { s.seek(it.startMs); touch() }, onActivity = { touch() })
                         }
                     }
                 }
@@ -672,6 +682,52 @@ class PlayerActivity : ComponentActivity() {
                 Text(time(position), color = Color.White, fontSize = 15.sp)
                 Spacer(Modifier.weight(1f))
                 Text("-" + time((duration - position).coerceAtLeast(0)), color = MediaUi.Soft, fontSize = 15.sp)
+            }
+        }
+    }
+
+    /**
+     * Kapitel: unter der Bedienleiste ein Knopf „Kapitel“. ▼ dorthin klappt die Reihe mit Vorschaubildern auf,
+     * das laufende Kapitel ist gewählt; OK springt hin, ▲ zurück zu den Knöpfen.
+     */
+    @Composable
+    private fun Chapters(chapters: List<PlexChapter>, position: Long, onPick: (PlexChapter) -> Unit, onActivity: () -> Unit) {
+        var open by remember { mutableStateOf(false) }
+        val currentIdx = chapters.indexOfLast { position >= it.startMs }.coerceAtLeast(0)
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val currentFocus = remember { FocusRequester() }
+        Spacer(Modifier.height(12.dp))
+        if (!open) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                GlassChip(tr("Kapitel") + " · " + chapters[currentIdx].let { it.title ?: tr("Kapitel %d").format(currentIdx + 1) }, { open = true },
+                    icon = Icons.Outlined.ViewList, height = 32.dp, fontSize = 12f,
+                    modifier = Modifier.onFocusChanged { if (it.isFocused) open = true })
+            }
+        } else {
+            LaunchedEffect(Unit) {
+                listState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
+                delay(60); runCatching { currentFocus.requestFocus() }
+            }
+            androidx.compose.foundation.lazy.LazyRow(
+                state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.hasFocus) open = false },
+            ) {
+                itemsIndexed(chapters) { i, ch ->
+                    val interaction = remember { MutableInteractionSource() }
+                    val focused by interaction.collectIsFocusedAsState()
+                    LaunchedEffect(focused) { if (focused) onActivity() }
+                    Column(Modifier.width(150.dp).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusFrame(focused).clip(MediaUi.Card)
+                            .clickable(interactionSource = interaction, indication = null) { onPick(ch) }) {
+                            PlexImage(images, ch.thumb, 300, 169, Modifier.fillMaxSize())
+                            if (ch.thumb == null) Text(time(ch.startMs), color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
+                            if (i == currentIdx) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(MediaUi.Orange))
+                        }
+                        Text(ch.title ?: tr("Kapitel %d").format(i + 1), color = if (focused) Color.White else MediaUi.Soft, fontSize = 11.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        Text(time(ch.startMs), color = MediaUi.Dim, fontSize = 10.sp)
+                    }
+                }
             }
         }
     }

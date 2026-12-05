@@ -37,6 +37,8 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.outlined.Input
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Place
@@ -78,6 +80,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
@@ -87,7 +90,7 @@ enum class Panel(val parentName: String?) {
     None(null), Settings(null), Interface("Settings"), InterfaceApps("Interface"), Weather("Interface"),
     WeatherLocation("Weather"), DockCount("Interface"), Wallpaper("Interface"),
     StatusBar("Interface"), Language("Settings"),
-    AppsDesign("Interface"), PlexChannels("InterfaceApps"), PlexConnect("PlexChannels"), PlexPlayer("PlexChannels"),
+    AppsDesign("Interface"), PlexChannels("InterfaceApps"), PlexConnect("PlexChannels"), PlexPlayer("PlexChannels"), PlayerApps("PlexChannels"), IntroSkip("PlexChannels"),
     Info("Settings"), Users("Settings"), UserSwitch("Users"), UserCreate("Users"), UserManage("Users"), UserEdit("UserManage"), UserMenu(null),
     HomeButton("Settings"), Apps("Settings"), AllApps(null), Inputs(null);
 
@@ -307,7 +310,7 @@ fun InterfaceAppsPanel(onOpen: (Panel) -> Unit) {
     val first = rememberFirstFocus()
     GlassPanel(tr("Kanäle")) {
         PanelList {
-            item { GlassRow(tr("Plex-Kanäle"), { onOpen(Panel.PlexChannels) }, Modifier.focusRequester(first), icon = Icons.Outlined.VideoLibrary, chevron = true) }
+            item { GlassRow(tr("Plex Player"), { onOpen(Panel.PlexChannels) }, Modifier.focusRequester(first), icon = Icons.Outlined.VideoLibrary, chevron = true) }
         }
     }
 }
@@ -320,7 +323,7 @@ fun InterfaceAppsPanel(onOpen: (Panel) -> Unit) {
 fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (LauncherState.Toggle) -> Unit, onOpen: (Panel) -> Unit) {
     val first = rememberFirstFocus()
     fun flip(t: LauncherState.Toggle) { if (!t.on && !plex.configured) onConnectFor(t) else t.toggle() }
-    GlassPanel(tr("Plex-Kanäle")) {
+    GlassPanel(tr("Plex Player")) {
         PanelList {
             item {
                 GlassRow(tr("Neu bei Plex"), { flip(state.showNewOnPlex) }, Modifier.focusRequester(first), icon = Icons.Outlined.ViewCarousel,
@@ -335,6 +338,18 @@ fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (Lau
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 GlassRow(tr("Abspielen mit"), { onOpen(Panel.PlexPlayer) }, icon = Icons.Outlined.PlayCircleOutline,
                     value = playerName(PlayerSettings.engine(ctx)), chevron = true)
+            }
+            item {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                GlassRow(tr("Player-Auswahl"), { onOpen(Panel.PlayerApps) }, icon = Icons.Outlined.Apps,
+                    subtitle = tr("Andere installierte Apps"),
+                    value = PlayerApps.label(ctx, PlayerSettings.externalApp(ctx)) ?: tr("Aus"), chevron = true)
+            }
+            item {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                GlassRow(tr("Vorspann überspringen"), { onOpen(Panel.IntroSkip) }, icon = Icons.Outlined.SkipNext,
+                    subtitle = tr("Wenn der Plex-Server den Vorspann erkannt hat"),
+                    value = introName(PlayerSettings.introMode(ctx)), chevron = true)
             }
         }
     }
@@ -372,16 +387,71 @@ fun PlexPlayerPanel() {
                     if (engine == PlayerSettings.ENGINE_MEDIA3) Modifier.focusRequester(first) else Modifier,
                     subtitle = tr("Immer die Decoder des Fernsehers · bei Problemen übernimmt mpv"))
             }
-            item {
-                RadioRow(playerName(PlayerSettings.ENGINE_PLEX), engine == PlayerSettings.ENGINE_PLEX, { choose(PlayerSettings.ENGINE_PLEX) },
-                    if (engine == PlayerSettings.ENGINE_PLEX) Modifier.focusRequester(first) else Modifier,
-                    subtitle = tr("Öffnet den Titel in der Plex-App"))
-            }
             item { GlassDivider() }
             item {
                 GlassRow(tr("Ton durchreichen"), { passthrough = !passthrough; PlayerSettings.setPassthrough(ctx, passthrough) },
                     icon = Icons.Outlined.Speaker, subtitle = tr("Dolby und DTS unverändert an AV-Receiver oder Soundbar (mpv)"),
                     trailing = { GlassSwitch(passthrough) })
+            }
+        }
+    }
+}
+
+private fun introName(mode: String) = when (mode) {
+    "off" -> tr("Aus"); "auto" -> tr("Automatisch"); else -> tr("Knopf anzeigen")
+}
+
+/** Plex Player → Player-Auswahl: auf dem Fernseher gefundene Apps, die Videos vom Server abspielen. */
+@Composable
+fun PlayerAppsPanel() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val apps = remember { PlayerApps.find(ctx) }
+    var chosen by remember { mutableStateOf(PlayerSettings.externalApp(ctx)) }
+    val first = rememberFirstFocus()
+    fun pick(p: String?) { chosen = p; PlayerSettings.setExternalApp(ctx, p) }
+    GlassPanel(tr("Player-Auswahl")) {
+        PanelList {
+            item {
+                Text(if (apps.size == 1) tr("Auf diesem Fernseher gefunden · 1 App") else tr("Auf diesem Fernseher gefunden · %d Apps").format(apps.size),
+                    color = LocalContentColor.current.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp, bottom = 4.dp))
+            }
+            item {
+                RadioRow(tr("Aus"), chosen == null, { pick(null) }, if (chosen == null) Modifier.focusRequester(first) else Modifier,
+                    subtitle = tr("Nur Amoenus-Player (empfohlen)"))
+            }
+            apps.forEach { app ->
+                item {
+                    RadioRow(app.label, chosen == app.pkg, { pick(app.pkg) }, if (chosen == app.pkg) Modifier.focusRequester(first) else Modifier,
+                        subtitle = if (app.isPlex) tr("Öffnet den Titel in der Plex-App") else tr("Spielt die Originaldatei vom Server"))
+                }
+            }
+            item {
+                Text(tr("Fremde Apps melden keinen Fortschritt an Plex – Weiterschauen bleibt dann stehen."),
+                    color = LocalContentColor.current.copy(alpha = 0.55f), fontSize = 12.sp, modifier = Modifier.padding(6.dp))
+            }
+        }
+    }
+}
+
+/** Plex Player → Vorspann überspringen: Aus, Knopf anzeigen oder automatisch. */
+@Composable
+fun IntroSkipPanel() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var mode by remember { mutableStateOf(PlayerSettings.introMode(ctx)) }
+    val first = rememberFirstFocus()
+    fun pick(m: String) { mode = m; PlayerSettings.setIntroMode(ctx, m) }
+    GlassPanel(tr("Vorspann überspringen")) {
+        PanelList {
+            listOf(
+                "off" to tr("Vorspann immer ansehen"),
+                "button" to tr("Knopf „Vorspann überspringen“ einblenden"),
+                "auto" to tr("Vorspann ohne Nachfrage überspringen"),
+            ).forEach { (m, sub) ->
+                item { RadioRow(introName(m), mode == m, { pick(m) }, if (mode == m) Modifier.focusRequester(first) else Modifier, subtitle = sub) }
+            }
+            item {
+                Text(tr("Funktioniert bei Serien, deren Vorspann der Plex-Server erkannt hat (Plex Pass, „Intro-Erkennung“)."),
+                    color = LocalContentColor.current.copy(alpha = 0.55f), fontSize = 12.sp, modifier = Modifier.padding(6.dp))
             }
         }
     }

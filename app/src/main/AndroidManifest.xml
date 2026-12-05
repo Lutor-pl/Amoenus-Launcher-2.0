@@ -17,6 +17,15 @@
 
     <!-- Paket-Sichtbarkeit ab Android 11: nur startbare Apps, kein QUERY_ALL_PACKAGES nötig -->
     <queries>
+        <!-- Player-Auswahl: Apps, die Videos abspielen (VLC, Kodi, MX Player …) -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" android:scheme="https" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
@@ -29,6 +38,7 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <package android:name="com.plexapp.android" />
     </queries>
 
     <application

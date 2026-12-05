@@ -223,6 +223,8 @@ class MainActivity : ComponentActivity() {
                             Panel.InterfaceApps -> InterfaceAppsPanel { panel = it }
                             Panel.PlexChannels -> PlexChannelsPanel(state, plex, onConnectFor = { plexToggle = it; panel = Panel.PlexConnect }, onOpen = { panel = it })
                             Panel.PlexPlayer -> PlexPlayerPanel()
+                            Panel.PlayerApps -> PlayerAppsPanel()
+                            Panel.IntroSkip -> IntroSkipPanel()
                             Panel.AppsDesign -> AppsDesignPanel(state)
                             // Plex verbinden: „Mit Plex anmelden“ (Code unter plex.tv/link)
                             Panel.PlexConnect -> PlexLinkDialog(
@@ -413,7 +415,7 @@ class MainActivity : ComponentActivity() {
      * (mit Fortschritt und „Fortsetzen“) – nicht sofort abspielen. Ist „Plex-App“ eingestellt, öffnet die Plex-App.
      */
     private fun playPlexItem(item: PlexMediaItem) {
-        if (PlayerSettings.engine(this) == PlayerSettings.ENGINE_PLEX) { openInPlex(item); return }
+        if (PlayerSettings.externalApp(this) == PlayerSettings.PLEX_APP_PACKAGE) { openInPlex(item); return }
         val show = item.grandparentRatingKey
         when {
             item.isEpisode && show != null -> MediaActivity.openDetail(this, show, "show", item.ratingKey)

@@ -94,6 +94,9 @@ data class PlexMediaInfo(
 
 data class PlexMarker(val type: String, val startMs: Long, val endMs: Long)
 
+/** Kapitel eines Films (vom Server, mit Vorschaubild, falls erzeugt). */
+data class PlexChapter(val index: Int, val title: String?, val startMs: Long, val endMs: Long, val thumb: String?)
+
 /**
  * Zugriff auf die Mediatheken des Plex-Servers für die Oberfläche „Mediatheken“:
  * Reihen, Gitter, Kategorien, Detailseiten, Suche, gesehen/ungesehen.
@@ -114,6 +117,10 @@ interface MediaSource {
     suspend fun search(query: String): List<PlexHub>?
     suspend fun setWatched(ratingKey: String, watched: Boolean): Boolean
     suspend fun mediaInfo(ratingKey: String): PlexMediaInfo?
+    /** Watchlist des Plex-Kontos: Titel auf dem eigenen Server und Zahl der Titel, die dort fehlen. */
+    suspend fun watchlist(): Pair<List<PlexMediaItem>, Int>?
+    suspend fun watchlistGuids(): Set<String>?
+    suspend fun setWatchlist(item: PlexMediaItem, on: Boolean): Boolean
 }
 
 /** Bilder für die Oberfläche. */
@@ -226,6 +233,25 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
         parseMedia(m)
     }
 
+    override suspend fun watchlist(): Pair<List<PlexMediaItem>, Int>? = io {
+        val c = engine.discover("/library/sections/watchlist/all?X-Plex-Container-Start=0&X-Plex-Container-Size=300")?.optJSONObject("MediaContainer")
+        val arr = c?.optJSONArray("Metadata") ?: JSONArray()
+        val guids = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("guid")?.takeIf { g -> g.isNotBlank() } }
+        val local = guids.mapNotNull { g -> runCatching { engine.metadata(container("/library/all?guid=${enc(g)}")).firstOrNull() }.getOrNull() }
+        local to (guids.size - local.size)
+    }
+
+    override suspend fun watchlistGuids(): Set<String>? = io {
+        val arr = engine.discover("/library/sections/watchlist/all?X-Plex-Container-Start=0&X-Plex-Container-Size=300")
+            ?.optJSONObject("MediaContainer")?.optJSONArray("Metadata") ?: JSONArray()
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("guid")?.takeIf { g -> g.isNotBlank() } }.toSet()
+    }
+
+    override suspend fun setWatchlist(item: PlexMediaItem, on: Boolean): Boolean = io {
+        val id = item.guid?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return@io false
+        engine.discover("/actions/${if (on) "addToWatchlist" else "removeFromWatchlist"}?ratingKey=$id", "PUT") != null
+    } ?: false
+
     fun imageUrl(path: String, w: Int, h: Int) = engine.transcodeUrl(path, w, h)
 
     companion object {
@@ -260,6 +286,13 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
                 videoStream = streams.firstOrNull { it.type == 1 },
                 audio = streams.filter { it.type == 2 }, subtitles = streams.filter { it.type == 3 },
             )
+        }
+
+        fun parseChapters(m: JSONObject): List<PlexChapter> {
+            val arr = m.optJSONArray("Chapter") ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map {
+                PlexChapter(it.optInt("index"), it.s("tag"), it.optLong("startTimeOffset"), it.optLong("endTimeOffset"), it.s("thumb"))
+            }.sortedBy { it.startMs }
         }
 
         fun parseMarkers(m: JSONObject): List<PlexMarker> {

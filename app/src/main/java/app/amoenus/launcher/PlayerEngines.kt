@@ -117,6 +117,7 @@ object PlayerSettings {
     const val ENGINE_MPV = "mpv"
     const val ENGINE_MEDIA3 = "media3"
     const val ENGINE_PLEX = "plex"
+    const val PLEX_APP_PACKAGE = "com.plexapp.android"
 
     /** Qualitätsstufen in kbit/s wie bei Plex; 0 = Original (Direct Play). */
     val QUALITIES = listOf(0, 40000, 20000, 12000, 10000, 8000, 4000, 3000, 2000, 1500, 720)
@@ -143,7 +144,7 @@ object PlayerSettings {
 
     /** Grundeinstellung: automatisch, immer mpv, immer Android-Player oder Plex-App. */
     fun engine(c: Context): String = sp(c).getString("engine_mode", ENGINE_AUTO)!!
-        .let { if (it == ENGINE_MPV && !mpvSupported) ENGINE_MEDIA3 else it }
+        .let { if (it == ENGINE_MPV && !mpvSupported) ENGINE_MEDIA3 else if (it == ENGINE_PLEX) ENGINE_AUTO else it }
     fun setEngine(c: Context, v: String) = sp(c).edit().putString("engine_mode", v).apply()
 
     /** Für einen Film bzw. eine Serie gemerkter Player (null = Grundeinstellung). */
@@ -160,6 +161,18 @@ object PlayerSettings {
     fun setTitleFit(c: Context, titleKey: String, fit: VideoFit, zoom: Float) =
         sp(c).edit().apply { if (fit == VideoFit.Original) remove("fit_$titleKey") else putString("fit_$titleKey", "${fit.name}:$zoom") }.apply()
 
+    /** Fremde App zum Abspielen (Paketname) oder null = eingebauter Player. */
+    fun externalApp(c: Context): String? = sp(c).getString("external_app", null)
+        ?: if (sp(c).getString("engine_mode", null) == ENGINE_PLEX) PLEX_APP_PACKAGE else null
+    fun setExternalApp(c: Context, pkg: String?) = sp(c).edit().apply {
+        if (pkg == null) remove("external_app") else putString("external_app", pkg)
+        if (sp(c).getString("engine_mode", null) == ENGINE_PLEX) putString("engine_mode", ENGINE_AUTO)
+    }.apply()
+
+    /** Vorspann: "off" = nichts, "button" = Knopf „Vorspann überspringen“, "auto" = automatisch überspringen. */
+    fun introMode(c: Context): String = sp(c).getString("intro_mode", "button")!!
+    fun setIntroMode(c: Context, v: String) = sp(c).edit().putString("intro_mode", v).apply()
+
     /** Dolby/DTS unverändert an AV-Receiver oder Soundbar weitergeben (mpv; Media3 entscheidet selbst). */
     fun passthrough(c: Context) = sp(c).getBoolean("passthrough", false)
     fun setPassthrough(c: Context, v: Boolean) = sp(c).edit().putBoolean("passthrough", v).apply()
@@ -169,6 +182,29 @@ object PlayerSettings {
     fun markPlexDirty(c: Context) { runCatching { dirtyFile(c).writeText("1") } }
     fun isPlexDirty(c: Context) = dirtyFile(c).exists()
     fun takePlexDirty(c: Context): Boolean = dirtyFile(c).let { f -> f.exists().also { if (it) f.delete() } }
+}
+
+/** Installierte Apps, die Videos vom Plex-Server abspielen können (Plex-App, VLC, Kodi, MX Player …). */
+object PlayerApps {
+    data class App(val pkg: String, val label: String, val isPlex: Boolean)
+
+    fun find(context: Context): List<App> {
+        val pm = context.packageManager
+        val probe = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(android.net.Uri.parse("http://127.0.0.1/video.mkv"), "video/*")
+        @Suppress("DEPRECATION")
+        val found = runCatching { pm.queryIntentActivities(probe, 0) }.getOrDefault(emptyList())
+            .map { it.activityInfo.packageName }.toMutableSet()
+        if (runCatching { pm.getPackageInfo(PlayerSettings.PLEX_APP_PACKAGE, 0) }.isSuccess) found += PlayerSettings.PLEX_APP_PACKAGE
+        found -= context.packageName
+        return found.mapNotNull { pkg ->
+            runCatching { App(pkg, pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(), pkg == PlayerSettings.PLEX_APP_PACKAGE) }.getOrNull()
+        }.sortedWith(compareBy({ !it.isPlex }, { it.label.lowercase() }))
+    }
+
+    fun label(context: Context, pkg: String?): String? = pkg?.let { p ->
+        runCatching { context.packageManager.let { it.getApplicationLabel(it.getApplicationInfo(p, 0)).toString() } }.getOrNull()
+    }
 }
 
 /**
