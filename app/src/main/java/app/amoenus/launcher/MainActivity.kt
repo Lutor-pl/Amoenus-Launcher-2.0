@@ -56,6 +56,8 @@ class MainActivity : ComponentActivity() {
 
     /** Bilder erst nach einer Weile im Hintergrund freigeben, damit kurze App-Wechsel flüssig bleiben. */
     private val releaseArtwork = Runnable { freeArtwork() }
+    private var showUi: () -> Unit = {}
+    private var uiDetached = false
 
     /** Anmeldeseite „Wer schaut gerade?“ anzeigen (Abmelden, Einschalten mit „Auswahl beim Einschalten“). */
     private val pickerVisible = mutableStateOf(false)
@@ -108,7 +110,8 @@ class MainActivity : ComponentActivity() {
 
         val versionName = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
 
-        setContent {
+        // Oberfläche als Funktion: im Hintergrund wird sie ganz abgebaut (gibt Grafikspeicher frei) und bei der Rückkehr neu aufgebaut
+        showUi = { setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 CompositionLocalProvider(
                     LocalArtworkEnabled provides artworkEnabled.value,
@@ -328,7 +331,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
+        } }
+        showUi()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -341,6 +345,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         handler.removeCallbacks(releaseArtwork)
         artworkEnabled.value = true
+        if (uiDetached) { uiDetached = false; showUi() }
         state.requestRefresh()
         // Zurück vom eigenen Player: Weiterschauen neu laden, sobald Plex den Fortschritt gespeichert hat
         val accountChanged = PlexEngine.takeAccountChanged(this)
@@ -377,6 +382,12 @@ class MainActivity : ComponentActivity() {
         Profiles.clearAvatarCache()  // Profilbilder
         // Bildpunkte liegen außerhalb des Java-Speichers und werden erst nach dem Aufräumen frei – jetzt aufräumen,
         // damit der Speicher sofort anderen Apps (z. B. Plex) zur Verfügung steht.
+        // Oberfläche ganz abbauen: Ohne Ansicht gibt das Fenster auch seinen Grafikspeicher (Ebenen, Texturen) frei.
+        // Zustand (Seite, Favoriten, Plex) liegt außerhalb und bleibt erhalten; beim Zurückkommen wird neu aufgebaut.
+        if (!isVisibleToUser() && !uiDetached) {
+            uiDetached = true
+            findViewById<android.view.ViewGroup>(android.R.id.content)?.removeAllViews()
+        }
         handler.postDelayed({ Runtime.getRuntime().gc() }, 500)
     }
 
