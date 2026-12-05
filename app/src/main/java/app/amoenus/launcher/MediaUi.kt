@@ -17,6 +17,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -45,6 +47,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+
+/**
+ * Fenster/Menü hält den Fokus: Mit den Pfeiltasten kommt man nicht aus Versehen hinaus (nur mit Zurück).
+ * Reihenfolge wichtig: focusProperties vor focusGroup sperrt nur das Verlassen der ganzen Gruppe.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+fun Modifier.trapFocus(): Modifier = this
+    .focusProperties {
+        @Suppress("DEPRECATION")
+        exit = { androidx.compose.ui.focus.FocusRequester.Cancel }
+    }
+    .focusGroup()
 
 /** Farben und Formen der Mediatheken-Oberfläche (Amoenus-Glas). */
 object MediaUi {

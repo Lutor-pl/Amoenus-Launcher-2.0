@@ -14,6 +14,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performKeyInput
@@ -154,13 +155,15 @@ class MediaUiTest {
         shot("03-menue-offen")
     }
 
-    @Test fun continueWatchingPlaysDirectly() {
+    @Test fun continueWatchingOpensDetail() {
         start()
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
         println("FOCUS: " + rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().map { it.config.toString() })
         println("WINDOWFOCUS: " + rule.activity.window.decorView.hasWindowFocus())
         keys("OK")
-        assertTrue("OK auf Weiterschauen startet die Folge: $played", played.firstOrNull()?.first == "e2_4")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        assertTrue("OK auf Weiterschauen soll nicht sofort abspielen: $played", played.isEmpty())
+        assertTrue("Detailseite mit Fortsetzen fehlt", rule.onAllNodes(androidx.compose.ui.test.hasText("Fortsetzen")).fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun sectionShows() {
@@ -201,6 +204,42 @@ class MediaUiTest {
         shot("10-mehr-dialog")
         keys("OK")
         shot("11-info-dialog")
+    }
+
+    /** Seitenmenü darf nur mit ◀ aufgehen – nicht beim Wechsel von Kategorie zur Mediathek oder zur Detailseite. */
+    @Test fun menuStaysClosedOnPageChanges() {
+        start(MediaRoute.Section(PlexSection("3", "Filme HD", "movie")))
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        rule.onNodeWithText("Kategorien").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        keys("R", "D", "OK")   // Kategorie per Fernbedienung wählen
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        shot("13-nach-kategorie")
+        assertTrue("Menü ging nach Kategorie auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Mediatheken")).fetchSemanticsNodes().isEmpty())
+        keys("R", "OK")        // Film öffnen
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("14-nach-film-klick")
+        assertTrue("Menü ging nach Film-Klick auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Mediatheken")).fetchSemanticsNodes().isEmpty())
+        // ◀ am linken Rand öffnet es weiterhin
+        keys("L", "L", "L", "L", "L", "L", "L", "L")
+        assertTrue("Menü geht mit ◀ nicht mehr auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Mediatheken")).fetchSemanticsNodes().isNotEmpty())
+        // Dialog: mit Pfeiltasten nicht hinaus
+    }
+
+    @Test fun dialogHoldsFocus() {
+        val src = FakeSource()
+        start(MediaRoute.Detail(src.movies[2]), src)
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("U", "U", "U", "R", "R", "R", "R", "OK")
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        keys("D", "D", "D", "D", "D", "D", "L", "L", "L", "U", "U", "U", "U", "U", "U")
+        shot("15-dialog-fokus")
+        // Dialog muss noch offen sein und den Fokus halten
+        assertTrue("Dialog zu", rule.onAllNodes(androidx.compose.ui.test.hasText("Infos zur Datei")).fetchSemanticsNodes().isNotEmpty())
+        val focusedInDialog = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().any { n ->
+            n.config.toString().let { it.contains("Infos zur Datei") || it.contains("gesehen") || it.contains("Player") || it.contains("Plex-App") }
+        }
+        assertTrue("Fokus hat den Dialog verlassen", focusedInDialog)
     }
 
     @Test fun search() {

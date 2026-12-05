@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -130,6 +131,8 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
     var menuOpen by remember { mutableStateOf(false) }
     val contentFocus = remember { FocusRequester() }
     val holder = rememberSaveableStateHolder()
+    /** Zeitpunkt des letzten ◀ – nur dann darf der Fokus ins Seitenmenü wechseln. */
+    val leftAt = remember { longArrayOf(0L) }
     val top = stack.last()
 
     fun open(r: MediaRoute) {
@@ -143,6 +146,10 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
     CompositionLocalProvider(LocalMedia provides env) {
         Box(
             Modifier.fillMaxSize()
+                .onPreviewKeyEvent { e ->
+                    if (e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown) leftAt[0] = System.currentTimeMillis()
+                    false
+                }
                 // Zurück erst hier behandeln, wenn kein Fenster (Dialog) davor es schon genommen hat
                 .onKeyEvent { e ->
                     if (e.key != Key.Back) return@onKeyEvent false
@@ -173,6 +180,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
             }
             SideMenu(
                 sections.orEmpty(), top, menuOpen,
+                canEnter = { menuOpen || System.currentTimeMillis() - leftAt[0] < 700 },
                 onOpenChange = { menuOpen = it },
                 onPick = { open(it) },
             )
@@ -186,7 +194,8 @@ private val MenuExpanded = 270.dp
 // ================================================================================== Seitenmenü
 
 @Composable
-private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boolean, onOpenChange: (Boolean) -> Unit, onPick: (MediaRoute) -> Unit) {
+private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boolean, canEnter: () -> Boolean,
+                     onOpenChange: (Boolean) -> Unit, onPick: (MediaRoute) -> Unit) {
     val width by animateDpAsState(if (open) MenuExpanded else MenuCollapsed, tween(180), label = "menu")
     val currentKey = when (current) {
         is MediaRoute.Detail -> null
@@ -208,20 +217,22 @@ private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boo
                 maxLines = 1, modifier = Modifier.padding(start = 14.dp, bottom = 14.dp).height(22.dp))
             entries.forEachIndexed { i, (route, label, icon) ->
                 if (i == 2) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = if (open) 0.18f else 0f)))
-                MenuItem(label, icon, open, selected = route.id == currentKey) { onPick(route) }
+                MenuItem(label, icon, open, selected = route.id == currentKey, canEnter = canEnter) { onPick(route) }
             }
         }
     }
 }
 
 @Composable
-private fun MenuItem(label: String, icon: ImageVector, expanded: Boolean, selected: Boolean, onClick: () -> Unit) {
+private fun MenuItem(label: String, icon: ImageVector, expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val fg = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White
     Row(
         Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
             .background(if (focused) MediaUi.Focus else Color.Transparent)
+            // Fokus kommt nur mit ◀ hinein – nicht, wenn beim Seitenwechsel die gewählte Kachel verschwindet
+            .focusProperties { canFocus = focused || canEnter() }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -423,9 +434,7 @@ private fun HomePage(sections: List<PlexSection>) {
         if (cont == null) Box(Modifier.fillMaxWidth().weight(1f)) { MediaSpinner(Modifier.align(Alignment.Center)) }
         else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "cont") {
-                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { focusedItem = it }) {
-                    it.ratingKey?.let { k -> env.actions.play(k, -1) }
-                }
+                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { focusedItem = it }) { env.openItem(it) }
             }
             sections.forEach { s ->
                 item(key = "sec${s.key}") {
@@ -499,9 +508,7 @@ private fun RecommendedTab(section: PlexSection) {
             item(key = "rec") { RecommendationCard(r, mem) }
         }
         item(key = "prog") {
-            ItemRow(tr("Fortsetzen"), prog.orEmpty(), mem, "prog", landscape = true, onFocusItem = { env.setBackdrop(it.backdropImage) }) {
-                it.ratingKey?.let { k -> env.actions.play(k, -1) }
-            }
+            ItemRow(tr("Fortsetzen"), prog.orEmpty(), mem, "prog", landscape = true, onFocusItem = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
         }
         item(key = "recent") {
             ItemRow(tr("Zuletzt hinzugefügt"), recent.orEmpty(), mem, "recent", landscape = false, onFocusItem = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
@@ -802,7 +809,8 @@ private fun DialogFrame(width: Dp, onClose: () -> Unit, content: @Composable Col
             .onPreviewKeyEvent { e -> if (e.key == Key.Back) { if (e.type == KeyEventType.KeyUp) onClose(); true } else false },
         contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.width(width).clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.80f)).mediaGlass(RoundedCornerShape(22.dp)).padding(22.dp), content = content)
+        Column(Modifier.width(width).clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.86f)).mediaGlass(RoundedCornerShape(22.dp))
+            .trapFocus().padding(22.dp), content = content)
     }
 }
 
@@ -935,7 +943,7 @@ private fun SearchPage() {
             else -> LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(r, key = { _, h -> h.id }) { _, h ->
                     ItemRow(h.title, h.items, mem, "s-${h.id}", landscape = h.id == "episode", onFocusItem = { env.setBackdrop(it.backdropImage) }) { item ->
-                        if (item.isEpisode) item.ratingKey?.let { env.actions.play(it, -1) } else env.openItem(item)
+                        env.openItem(item)
                     }
                 }
             }

@@ -19,6 +19,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -79,10 +81,14 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_KEY = "rating_key"
         private const val EXTRA_START = "start_ms"
-        /** Startposition: -1 = dort weiter, wo man aufgehört hat; 0 = von vorne. */
-        fun start(context: Context, ratingKey: String, startMs: Long = -1) {
+        private const val EXTRA_TO_DETAIL = "to_detail"
+        /**
+         * Startposition: -1 = dort weiter, wo man aufgehört hat; 0 = von vorne.
+         * toDetail: nach Zurück/Stopp die Detailseite des Titels in den Mediatheken öffnen (Start aus dem Launcher).
+         */
+        fun start(context: Context, ratingKey: String, startMs: Long = -1, toDetail: Boolean = false) {
             context.startActivity(Intent(context, PlayerActivity::class.java).putExtra(EXTRA_KEY, ratingKey).putExtra(EXTRA_START, startMs)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                .putExtra(EXTRA_TO_DETAIL, toDetail).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
@@ -91,6 +97,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MediaProcess.enter()
         Profiles.init(this)
         I18n.init(this)
         plex = PlexEngine(this)
@@ -100,6 +107,20 @@ class PlayerActivity : ComponentActivity() {
         setContent { PlayerScreen(key, start) }
         // Erst nach setContent: vorher gibt es noch kein Fenster-Layout
         runCatching { hideSystemBars() }
+    }
+
+    /**
+     * Player bewusst verlassen (Zurück, Stopp, Ende): Kam man aus dem Launcher, geht es zur Detailseite des
+     * Films bzw. der Serie in den Mediatheken – nicht zurück in den Launcher. (Home-Taste führt weiter zum Launcher.)
+     */
+    private fun leave() {
+        val item = session.value?.info?.item
+        if (intent.getBooleanExtra(EXTRA_TO_DETAIL, false) && item != null) {
+            val show = item.grandparentRatingKey
+            val (key, type) = if (item.isEpisode && show != null) show to "show" else (item.ratingKey ?: "") to (item.type ?: "movie")
+            if (key.isNotEmpty()) MediaActivity.openDetail(this, key, type, if (item.isEpisode) item.ratingKey else null)
+        }
+        finish()
     }
 
     @Suppress("DEPRECATION")
@@ -119,6 +140,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         session.value?.finish(this)
         super.onDestroy()
+        MediaProcess.leave()
     }
 
     // ------------------------------------------------------------------------------------------
@@ -186,11 +208,11 @@ class PlayerActivity : ComponentActivity() {
             val t = position(); val d = duration()
             val ts = transcodeSession
             engine.release()
-            CoroutineScope(Dispatchers.IO).launch {
+            MediaProcess.track(CoroutineScope(Dispatchers.IO).launch {
                 plex.reportTimeline(info, "stopped", t)
                 if (d > 0 && t >= d * 0.9) plex.scrobble(info)
                 ts?.let { plex.stopTranscode(it) }
-            }
+            })
             PlayerSettings.markPlexDirty(context)
         }
     }
@@ -251,12 +273,12 @@ class PlayerActivity : ComponentActivity() {
                             s = null
                             request = next to 0L
                         },
-                        exit = { finish() })
+                        exit = { leave() })
                 }
             } else if (loadError == null) {
                 MediaSpinner(Modifier.align(Alignment.Center))
             }
-            loadError?.let { ErrorBox(it) { finish() } }
+            loadError?.let { ErrorBox(it) { leave() } }
         }
     }
 
@@ -447,7 +469,9 @@ class PlayerActivity : ComponentActivity() {
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
                             .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 28.dp)
                     ) {
-                        Column(Modifier.fillMaxWidth().mediaGlass(RoundedCornerShape(20.dp)).padding(horizontal = 22.dp, vertical = 16.dp)) {
+                        Column(Modifier.fillMaxWidth().mediaGlass(RoundedCornerShape(20.dp))
+                            .focusProperties { canFocus = menu == Menu.None && suggestQuality == null }.focusGroup()
+                            .padding(horizontal = 22.dp, vertical = 16.dp)) {
                             ProgressLine(seekTarget ?: position, duration, seekTarget != null, intro, credits, onSeek = { seekBy(it) })
                             Spacer(Modifier.height(14.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -661,7 +685,8 @@ class PlayerActivity : ComponentActivity() {
     private fun MenuPanel(content: @Composable ColumnScope.() -> Unit) {
         Column(
             Modifier.padding(28.dp).fillMaxHeight().width(420.dp)
-                .clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.72f)).mediaGlass(RoundedCornerShape(22.dp)).padding(vertical = 24.dp, horizontal = 16.dp),
+                .clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.72f)).mediaGlass(RoundedCornerShape(22.dp))
+                .trapFocus().padding(vertical = 24.dp, horizontal = 16.dp),
             content = content,
         )
     }
@@ -766,7 +791,7 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun NextCard(n: PlexMediaItem, countdown: Int, modifier: Modifier, focus: FocusRequester, onPlay: () -> Unit, onDismiss: () -> Unit) {
-        Column(modifier.width(400.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(18.dp)) {
+        Column(modifier.width(400.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.35f)).trapFocus().padding(18.dp)) {
             Kicker(tr("Nächste Folge in %d s").format(countdown))
             Spacer(Modifier.height(6.dp))
             Text(n.episodeLine ?: n.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -782,7 +807,7 @@ class PlayerActivity : ComponentActivity() {
     private fun SuggestCard(kbps: Int, modifier: Modifier, onAccept: () -> Unit, onDecline: () -> Unit) {
         val f = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
-        Column(modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.4f)).padding(20.dp)) {
+        Column(modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.4f)).trapFocus().padding(20.dp)) {
             Text(tr("Die Wiedergabe stockt."), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Text(tr("Auf %s umwandeln lassen? Das Bild wird etwas schlechter, läuft aber flüssig.").format(PlayerSettings.qualityName(kbps)),
                 color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
@@ -798,7 +823,7 @@ class PlayerActivity : ComponentActivity() {
         val f = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-            Column(Modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).trapFocus().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(text, color = Color.White, fontSize = 18.sp)
                 Spacer(Modifier.height(20.dp))
                 GlassChip(tr("Zurück"), onClose, modifier = Modifier.focusRequester(f))

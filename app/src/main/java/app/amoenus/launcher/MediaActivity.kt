@@ -16,21 +16,53 @@ import androidx.compose.runtime.mutableIntStateOf
  * Erreichbar über die erste Kachel der Favoritenleiste; der Launcher selbst bleibt unverändert.
  */
 class MediaActivity : ComponentActivity() {
+    companion object {
+        private const val EXTRA_DETAIL = "detail_key"
+        private const val EXTRA_TYPE = "detail_type"
+        private const val EXTRA_EPISODE = "detail_episode"
+
+        /** Mediatheken direkt auf der Detailseite eines Titels öffnen (z. B. nach dem Player). */
+        fun openDetail(context: android.content.Context, ratingKey: String, type: String, episodeKey: String?) {
+            context.startActivity(Intent(context, MediaActivity::class.java).putExtra(EXTRA_DETAIL, ratingKey).putExtra(EXTRA_TYPE, type)
+                .putExtra(EXTRA_EPISODE, episodeKey).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     private lateinit var plex: PlexEngine
     private lateinit var library: PlexLibrary
     private lateinit var images: PlexImages
     /** Zählt hoch, wenn man aus dem Player zurückkommt → Fortschritt neu laden. */
     private val refresh = mutableIntStateOf(0)
+    /** Startseite der Oberfläche (ändert sich, wenn die Mediatheken mit einer Detailseite neu geöffnet werden). */
+    private val route = androidx.compose.runtime.mutableStateOf<MediaRoute>(MediaRoute.Home)
+    private val routeNonce = mutableIntStateOf(0)
+
+    private fun routeFrom(i: Intent?): MediaRoute {
+        val key = i?.getStringExtra(EXTRA_DETAIL) ?: return MediaRoute.Home
+        val type = i.getStringExtra(EXTRA_TYPE) ?: "movie"
+        val stub = PlexMediaItem(key = "/library/metadata/$key", ratingKey = key, type = type, title = "", summary = null, year = null,
+            contentRating = null, rating = null, genres = emptyList(), duration = null, viewOffset = null, addedAt = null, thumb = null,
+            art = null, grandparentTitle = null, grandparentArt = null, grandparentThumb = null, index = null, parentIndex = null,
+            slug = null, grandparentSlug = null)
+        return MediaRoute.Detail(stub, i.getStringExtra(EXTRA_EPISODE))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.hasExtra(EXTRA_DETAIL)) { route.value = routeFrom(intent); routeNonce.intValue++ }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MediaProcess.enter()
         Profiles.init(this)
         I18n.init(this)
         plex = PlexEngine(this)
         library = PlexLibrary(plex)
         images = PlexImages(this, library)
+        route.value = routeFrom(intent)
         setContent {
-            MediaApp(
+            androidx.compose.runtime.key(routeNonce.intValue) { MediaApp(
                 source = library,
                 images = images,
                 refreshTick = refresh.intValue,
@@ -39,17 +71,20 @@ class MediaActivity : ComponentActivity() {
                     openInPlex = { item -> openInPlexApp(item) },
                     close = { finish() },
                 ),
-            )
+                startRoute = route.value,
+            ) }
         }
     }
 
     override fun onRestart() {
         super.onRestart()
-        if (PlayerSettings.takePlexDirty(this)) {
-            refresh.intValue++
-            // Startseite des Launchers soll beim nächsten Mal auch neu laden
-            PlayerSettings.markPlexDirty(this)
-        }
+        // Aus dem Player zurück: Fortschritt neu laden (das Kennzeichen bleibt für den Launcher stehen)
+        if (PlayerSettings.isPlexDirty(this)) refresh.intValue++
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        MediaProcess.leave()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -82,6 +117,38 @@ class MediaActivity : ComponentActivity() {
 }
 
 private const val PLEX_APP = "com.plexapp.android"
+
+/**
+ * Eigener Prozess für Mediatheken und Player: Zählt die offenen Fenster. Ist das letzte zu und sind die
+ * letzten Meldungen an Plex (Fortschritt, gesehen) verschickt, beendet sich der Prozess – so gibt er
+ * seinen gesamten Speicher zurück, statt ihn im Launcher-Prozess festzuhalten.
+ */
+object MediaProcess {
+    private var open = 0
+    private val pending = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    fun enter() { open++ }
+
+    fun leave() {
+        open = (open - 1).coerceAtLeast(0)
+        if (open == 0) main.postDelayed(::tryExit, 1500)
+    }
+
+    /** Netzwerk-Arbeit, die vor dem Beenden noch fertig werden muss. */
+    fun track(job: kotlinx.coroutines.Job) {
+        pending += job
+        job.invokeOnCompletion { pending -= job }
+    }
+
+    private fun tryExit(waited: Long = 0) {
+        if (open > 0) return
+        if (pending.isNotEmpty() && waited < 8000) { main.postDelayed({ tryExit(waited + 500) }, 500); return }
+        // Nur im eigenen Prozess beenden – nie den Launcher
+        val name = runCatching { java.io.File("/proc/self/cmdline").readText().trim('\u0000', ' ') }.getOrNull()
+        if (name?.endsWith(":media") == true) android.os.Process.killProcess(android.os.Process.myPid())
+    }
+}
 
 /** Was die Oberfläche nach außen auslösen kann. */
 class MediaActions(

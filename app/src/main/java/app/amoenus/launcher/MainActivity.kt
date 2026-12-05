@@ -408,11 +408,19 @@ class MainActivity : ComponentActivity() {
         safeStart(Intent(Intent.ACTION_VIEW, android.media.tv.TvContract.buildChannelUriForPassthroughInput(inputId)))
     }
 
-    /** Abspielen mit dem eingebauten Player (mpv oder Android) – oder, wenn so eingestellt, in der Plex-App. */
+    /**
+     * OK auf „Weiterschauen“ oder „Neu bei Plex“: Detailseite des Films bzw. der Serie in den Mediatheken
+     * (mit Fortschritt und „Fortsetzen“) – nicht sofort abspielen. Ist „Plex-App“ eingestellt, öffnet die Plex-App.
+     */
     private fun playPlexItem(item: PlexMediaItem) {
-        val key = plex.playableKey(item)
-        if (PlayerSettings.engine(this) == PlayerSettings.ENGINE_PLEX || key == null) openInPlex(item)
-        else PlayerActivity.start(this, key)
+        if (PlayerSettings.engine(this) == PlayerSettings.ENGINE_PLEX) { openInPlex(item); return }
+        val show = item.grandparentRatingKey
+        when {
+            item.isEpisode && show != null -> MediaActivity.openDetail(this, show, "show", item.ratingKey)
+            item.isShow && item.ratingKey != null -> MediaActivity.openDetail(this, item.ratingKey!!, "show", item.openEpisodeRatingKey)
+            item.ratingKey != null -> MediaActivity.openDetail(this, item.ratingKey!!, item.type ?: "movie", null)
+            else -> openInPlex(item)
+        }
     }
 
     /**

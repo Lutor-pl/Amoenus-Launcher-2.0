@@ -178,7 +178,9 @@ data class PlexPlayback(
 
 /** Plex-Anbindung: Token, Server-Suche, Abgleich (automatisch alle 6 h), Bild-Zwischenspeicher. */
 class PlexEngine(private val context: Context) {
-    private val sp = context.getSharedPreferences("plex_engine" + Profiles.suffix, Context.MODE_PRIVATE)
+    // Launcher und Mediatheken (eigener Prozess) teilen sich Anmeldung und Server-Adresse
+    @Suppress("DEPRECATION")
+    private val sp = context.getSharedPreferences("plex_engine" + Profiles.suffix, Context.MODE_MULTI_PROCESS)
     private val cacheDir = File(context.filesDir, "plex_cache" + Profiles.suffix).apply { mkdirs() }
 
     private var token: String? = SecureStore.read(sp, "token")

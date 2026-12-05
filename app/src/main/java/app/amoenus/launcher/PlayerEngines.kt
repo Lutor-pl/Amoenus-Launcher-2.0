@@ -136,7 +136,9 @@ object PlayerSettings {
         }
     }
 
-    private fun sp(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
+    /** Launcher und Mediatheken laufen in zwei Prozessen → bei jedem Zugriff frisch lesen. */
+    @Suppress("DEPRECATION")
+    private fun sp(c: Context) = c.getSharedPreferences("player", Context.MODE_MULTI_PROCESS)
     val mpvSupported get() = Build.VERSION.SDK_INT >= 26
 
     /** Grundeinstellung: automatisch, immer mpv, immer Android-Player oder Plex-App. */
@@ -162,9 +164,11 @@ object PlayerSettings {
     fun passthrough(c: Context) = sp(c).getBoolean("passthrough", false)
     fun setPassthrough(c: Context, v: Boolean) = sp(c).edit().putBoolean("passthrough", v).apply()
 
-    /** Nach dem Abspielen: Startseite soll Weiterschauen neu laden. */
-    fun markPlexDirty(c: Context) = sp(c).edit().putBoolean("plex_dirty", true).apply()
-    fun takePlexDirty(c: Context): Boolean = sp(c).getBoolean("plex_dirty", false).also { if (it) sp(c).edit().remove("plex_dirty").apply() }
+    /** Nach dem Abspielen: Startseite soll Weiterschauen neu laden (Datei-Kennzeichen, gilt über Prozesse hinweg). */
+    private fun dirtyFile(c: Context) = File(c.filesDir, "plex_dirty")
+    fun markPlexDirty(c: Context) { runCatching { dirtyFile(c).writeText("1") } }
+    fun isPlexDirty(c: Context) = dirtyFile(c).exists()
+    fun takePlexDirty(c: Context): Boolean = dirtyFile(c).let { f -> f.exists().also { if (it) f.delete() } }
 }
 
 /**
