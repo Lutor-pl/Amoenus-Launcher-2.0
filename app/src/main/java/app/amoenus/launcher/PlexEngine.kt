@@ -122,6 +122,21 @@ data class PlexMediaItem(
     }
 }
 
+/** Alles, was der eingebaute Player über einen Film bzw. eine Folge wissen muss. */
+data class PlexPlayback(
+    val ratingKey: String,
+    val item: PlexMediaItem,
+    val partKey: String,
+    val partId: Long,
+    val container: String?,
+    val videoCodec: String?,
+    val audioCodec: String?,
+    val resolution: String?,
+    val bitrate: Int?,
+    val duration: Long,
+    val viewOffset: Long,
+)
+
 /** Plex-Anbindung: Token, Server-Suche, Abgleich (automatisch alle 6 h), Bild-Zwischenspeicher. */
 class PlexEngine(private val context: Context) {
     private val sp = context.getSharedPreferences("plex_engine" + Profiles.suffix, Context.MODE_PRIVATE)
@@ -382,6 +397,92 @@ class PlexEngine(private val context: Context) {
         return null
     }
 
+    // ------------------------------------------------------------------ Eingebauter Player
+
+    /** Welche Folge bzw. welcher Film beim Abspielen gemeint ist (Serien: die zu öffnende Folge). */
+    fun playableKey(item: PlexMediaItem): String? = if (item.isShow) item.openEpisodeRatingKey else item.ratingKey
+
+    /** Ist der Server gerade im Heimnetz erreichbar (private Adresse, auch als …plex.direct)? */
+    val serverIsLocal: Boolean get() = runCatching {
+        var host = URL(serverUrl).host
+        if (host.endsWith(".plex.direct")) host = host.substringBefore('.').replace('-', '.')
+        val p = host.split('.').mapNotNull { it.toIntOrNull() }
+        p.size == 4 && (p[0] == 10 || p[0] == 127 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31))
+    }.getOrDefault(false)
+
+    /** Daten zum Abspielen: Datei, Codecs, Fortschritt. Sucht den Server, falls noch keiner bekannt ist. */
+    suspend fun playback(ratingKey: String): PlexPlayback? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (serverUrl.isEmpty() || !answers(serverUrl, accessToken)) findServer()
+            val m = get("/library/metadata/$ratingKey").optJSONObject("MediaContainer")!!.optJSONArray("Metadata")!!.getJSONObject(0)
+            val media = m.optJSONArray("Media")!!.getJSONObject(0)
+            val part = media.optJSONArray("Part")!!.getJSONObject(0)
+            val item = PlexMediaItem.fromJson(m)
+            PlexPlayback(
+                ratingKey = ratingKey, item = item,
+                partKey = part.getString("key"), partId = part.optLong("id"),
+                container = media.optString("container").ifBlank { null },
+                videoCodec = media.optString("videoCodec").ifBlank { null },
+                audioCodec = media.optString("audioCodec").ifBlank { null },
+                resolution = media.optString("videoResolution").ifBlank { null },
+                bitrate = media.optInt("bitrate").takeIf { it > 0 },
+                duration = m.optLong("duration").takeIf { it > 0 } ?: media.optLong("duration"),
+                viewOffset = m.optLong("viewOffset"),
+            )
+        }.getOrNull()
+    }
+
+    /** Datei direkt vom Server (Direct Play) – keine Umwandlung, volle Qualität. */
+    fun directUrl(p: PlexPlayback) = "$serverUrl${p.partKey}?X-Plex-Token=${enc(accessToken)}"
+
+    /**
+     * Vom Server umgewandelter HLS-Stream für unterwegs: Bild wird nur umgewandelt, wenn es die
+     * Bitrate übersteigt (directStream), Ton wird wenn möglich durchgereicht. Beginnt bei [offsetMs].
+     */
+    fun hlsUrl(p: PlexPlayback, offsetMs: Long, maxKbps: Int, session: String): String {
+        val res = when { maxKbps >= 12000 -> "1920x1080"; maxKbps >= 4000 -> "1280x720"; else -> "854x480" }
+        val q = linkedMapOf(
+            "hasMDE" to "1", "path" to "/library/metadata/${p.ratingKey}", "mediaIndex" to "0", "partIndex" to "0",
+            "protocol" to "hls", "fastSeek" to "1", "directPlay" to "0", "directStream" to "1", "directStreamAudio" to "1",
+            "videoQuality" to "100", "maxVideoBitrate" to maxKbps.toString(), "videoResolution" to res,
+            "subtitles" to "auto", "subtitleSize" to "100", "audioBoost" to "100", "location" to "wan",
+            "offset" to (offsetMs / 1000).toString(), "session" to session,
+            "X-Plex-Session-Identifier" to session, "X-Plex-Client-Identifier" to CLIENT_ID,
+            "X-Plex-Product" to PRODUCT, "X-Plex-Platform" to "Android", "X-Plex-Device" to "Android TV",
+            "X-Plex-Client-Profile-Name" to "Generic", "X-Plex-Token" to accessToken,
+        )
+        return "$serverUrl/video/:/transcode/universal/start.m3u8?" + q.entries.joinToString("&") { "${it.key}=${enc(it.value)}" }
+    }
+
+    /** Fortschritt an Plex melden (für Weiterschauen auf allen Geräten). state: playing, paused oder stopped. */
+    suspend fun reportTimeline(p: PlexPlayback, state: String, timeMs: Long) = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = open("$serverUrl/:/timeline?ratingKey=${p.ratingKey}&key=${enc("/library/metadata/${p.ratingKey}")}" +
+                "&state=$state&time=$timeMs&duration=${p.duration}&identifier=com.plexapp.plugins.library", accessToken, 8_000)
+            try { c.responseCode } finally { c.disconnect() }
+        }
+    }
+
+    /** Als gesehen markieren. */
+    suspend fun scrobble(p: PlexPlayback) = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = open("$serverUrl/:/scrobble?key=${p.ratingKey}&identifier=com.plexapp.plugins.library", accessToken, 8_000)
+            try { c.responseCode } finally { c.disconnect() }
+        }
+    }
+
+    /** Umwandlung auf dem Server beenden, damit der Unraid-Server nicht weiterrechnet. */
+    suspend fun stopTranscode(session: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = open("$serverUrl/video/:/transcode/universal/stop?session=${enc(session)}", accessToken, 8_000)
+            try { c.responseCode } finally { c.disconnect() }
+        }
+    }
+
+    fun imageUrl(path: String?, w: Int, h: Int) = path?.let { transcodeUrl(it, w, h) }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
     // ------------------------------------------------------------------ Bilder
 
     private val memory = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
@@ -465,8 +566,10 @@ class PlexEngine(private val context: Context) {
         return (URL(withToken).openConnection() as HttpURLConnection).apply {
             connectTimeout = timeout; readTimeout = timeout + 5_000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Plex-Product", "Amoenus Launcher")
-            setRequestProperty("X-Plex-Client-Identifier", "amoenus-launcher-tv")
+            setRequestProperty("X-Plex-Product", PRODUCT)
+            setRequestProperty("X-Plex-Client-Identifier", CLIENT_ID)
+            setRequestProperty("X-Plex-Platform", "Android")
+            setRequestProperty("X-Plex-Device-Name", "Amoenus")
             setRequestProperty("X-Plex-Language", I18n.lang)
         }
     }
@@ -489,6 +592,8 @@ class PlexEngine(private val context: Context) {
         val BACKDROP = 1024 to 576
         val CARD = 480 to 270
         private const val CACHE_FILE = "plex_cache.json"
+        const val CLIENT_ID = "amoenus-launcher-tv"
+        const val PRODUCT = "Amoenus Launcher"
     }
 }
 

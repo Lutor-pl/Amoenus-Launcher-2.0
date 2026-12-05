@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusGroup
@@ -197,8 +198,8 @@ class MainActivity : ComponentActivity() {
                             onMenu = { menuFromSettings = false; menuApp = it },
                             onOpenAllApps = { panel = Panel.AllApps },
                             onOpenSettings = { panel = Panel.Settings },
-                            onOpenPlexItem = ::openInPlex,
-                            onPlayPlexItem = ::openInPlex,
+                            onOpenPlexItem = ::playPlexItem,
+                            onPlayPlexItem = ::playPlexItem,
                             onRefreshPlex = { scope.launch { plex.refresh() } },
                             onVoiceSearch = ::voiceSearch,
                             onOpenInputs = { panel = Panel.Inputs },
@@ -219,7 +220,8 @@ class MainActivity : ComponentActivity() {
                             Panel.Language -> LanguagePanel()
                             Panel.Interface -> InterfacePanel(state) { panel = it }
                             Panel.InterfaceApps -> InterfaceAppsPanel { panel = it }
-                            Panel.PlexChannels -> PlexChannelsPanel(state, plex, onConnectFor = { plexToggle = it; panel = Panel.PlexConnect })
+                            Panel.PlexChannels -> PlexChannelsPanel(state, plex, onConnectFor = { plexToggle = it; panel = Panel.PlexConnect }, onOpen = { panel = it })
+                            Panel.PlexPlayer -> PlexPlayerPanel()
                             Panel.AppsDesign -> AppsDesignPanel(state)
                             // Plex verbinden: „Mit Plex anmelden“ (Code unter plex.tv/link)
                             Panel.PlexConnect -> PlexLinkDialog(
@@ -339,6 +341,8 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(releaseArtwork)
         artworkEnabled.value = true
         state.requestRefresh()
+        // Zurück vom eigenen Player: Weiterschauen neu laden, sobald Plex den Fortschritt gespeichert hat
+        if (PlayerSettings.takePlexDirty(this)) lifecycleScope.launch { kotlinx.coroutines.delay(1500); plex.refresh() }
     }
 
     override fun onStop() {
@@ -401,6 +405,13 @@ class MainActivity : ComponentActivity() {
     /** TV-Eingang (HDMI, Antenne …) über das System öffnen. */
     private fun openInput(inputId: String) {
         safeStart(Intent(Intent.ACTION_VIEW, android.media.tv.TvContract.buildChannelUriForPassthroughInput(inputId)))
+    }
+
+    /** Abspielen mit dem eingebauten Player (mpv oder Android) – oder, wenn so eingestellt, in der Plex-App. */
+    private fun playPlexItem(item: PlexMediaItem) {
+        val key = plex.playableKey(item)
+        if (PlayerSettings.engine(this) == PlayerSettings.ENGINE_PLEX || key == null) openInPlex(item)
+        else PlayerActivity.start(this, key)
     }
 
     /**

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Speaker
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Image
@@ -86,7 +87,7 @@ enum class Panel(val parentName: String?) {
     None(null), Settings(null), Interface("Settings"), InterfaceApps("Interface"), Weather("Interface"),
     WeatherLocation("Weather"), DockCount("Interface"), Wallpaper("Interface"),
     StatusBar("Interface"), Language("Settings"),
-    AppsDesign("Interface"), PlexChannels("InterfaceApps"), PlexConnect("PlexChannels"),
+    AppsDesign("Interface"), PlexChannels("InterfaceApps"), PlexConnect("PlexChannels"), PlexPlayer("PlexChannels"),
     Info("Settings"), Users("Settings"), UserSwitch("Users"), UserCreate("Users"), UserManage("Users"), UserEdit("UserManage"), UserMenu(null),
     HomeButton("Settings"), Apps("Settings"), AllApps(null), Inputs(null);
 
@@ -316,7 +317,7 @@ fun InterfaceAppsPanel(onOpen: (Panel) -> Unit) {
  * ohne Verbindung öffnet „Plex verbinden“; erst nach erfolgreicher Verbindung wird der Schalter eingeschaltet.
  */
 @Composable
-fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (LauncherState.Toggle) -> Unit) {
+fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (LauncherState.Toggle) -> Unit, onOpen: (Panel) -> Unit) {
     val first = rememberFirstFocus()
     fun flip(t: LauncherState.Toggle) { if (!t.on && !plex.configured) onConnectFor(t) else t.toggle() }
     GlassPanel(tr("Plex-Kanäle")) {
@@ -328,6 +329,53 @@ fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (Lau
             item {
                 GlassRow(tr("Plex Weiterschauen"), { flip(state.showContinueWatching) }, icon = Icons.Outlined.PlayCircleOutline,
                     trailing = { GlassSwitch(state.showContinueWatching.on && plex.configured) })
+            }
+            item { GlassDivider() }
+            item {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                GlassRow(tr("Abspielen mit"), { onOpen(Panel.PlexPlayer) }, icon = Icons.Outlined.PlayCircleOutline,
+                    value = playerName(PlayerSettings.engine(ctx)), chevron = true)
+            }
+        }
+    }
+}
+
+private fun playerName(engine: String) = when (engine) {
+    PlayerSettings.ENGINE_MPV -> tr("Amoenus-Player (mpv)")
+    PlayerSettings.ENGINE_MEDIA3 -> tr("Amoenus-Player (Android)")
+    else -> tr("Plex-App")
+}
+
+/** Plex-Kanäle → Abspielen mit: eingebauter Player (mpv / Media3) oder Plex-App; Ton durchreichen. */
+@Composable
+fun PlexPlayerPanel() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var engine by remember { mutableStateOf(PlayerSettings.engine(ctx)) }
+    var passthrough by remember { mutableStateOf(PlayerSettings.passthrough(ctx)) }
+    val first = rememberFirstFocus()
+    fun choose(e: String) { engine = e; PlayerSettings.setEngine(ctx, e) }
+    GlassPanel(tr("Abspielen mit")) {
+        PanelList {
+            if (PlayerSettings.mpvSupported) item {
+                RadioRow(playerName(PlayerSettings.ENGINE_MPV), engine == PlayerSettings.ENGINE_MPV, { choose(PlayerSettings.ENGINE_MPV) },
+                    if (engine == PlayerSettings.ENGINE_MPV) Modifier.focusRequester(first) else Modifier,
+                    subtitle = tr("Alle Formate: HEVC, AV1, DTS, TrueHD, PGS- und ASS-Untertitel"))
+            }
+            item {
+                RadioRow(playerName(PlayerSettings.ENGINE_MEDIA3), engine == PlayerSettings.ENGINE_MEDIA3, { choose(PlayerSettings.ENGINE_MEDIA3) },
+                    if (engine == PlayerSettings.ENGINE_MEDIA3) Modifier.focusRequester(first) else Modifier,
+                    subtitle = tr("Decoder des Fernsehers · bei Problemen übernimmt mpv"))
+            }
+            item {
+                RadioRow(playerName(PlayerSettings.ENGINE_PLEX), engine == PlayerSettings.ENGINE_PLEX, { choose(PlayerSettings.ENGINE_PLEX) },
+                    if (engine == PlayerSettings.ENGINE_PLEX) Modifier.focusRequester(first) else Modifier,
+                    subtitle = tr("Öffnet den Titel in der Plex-App"))
+            }
+            item { GlassDivider() }
+            item {
+                GlassRow(tr("Ton durchreichen"), { passthrough = !passthrough; PlayerSettings.setPassthrough(ctx, passthrough) },
+                    icon = Icons.Outlined.Speaker, subtitle = tr("Dolby und DTS unverändert an AV-Receiver oder Soundbar (mpv)"),
+                    trailing = { GlassSwitch(passthrough) })
             }
         }
     }

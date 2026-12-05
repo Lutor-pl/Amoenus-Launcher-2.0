@@ -14,14 +14,16 @@ val keystoreProps = Properties().apply {
 
 android {
     namespace = "app.amoenus.launcher"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.amoenus.launcher"
         minSdk = 21
         targetSdk = 35
-        versionCode = 51
-        versionName = "1.1.1"
+        versionCode = 52
+        versionName = "1.2.0"
+        // Nur ARM-Fernseher und -Boxen; spart rund 50 MB an mpv/FFmpeg-Bibliotheken für x86
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
 
     signingConfigs {
@@ -59,6 +61,12 @@ dependencies {
     implementation("androidx.tv:tv-material:1.0.0")
     // Trinkgeld: QR-Code für PayPal.me (nur außerhalb des Play Stores)
     implementation("com.google.zxing:core:3.5.3")
+
+    // Eingebauter Player: mpv (FFmpeg, alle Codecs, libass-Untertitel) und Media3 (Android-Player) zur Wahl
+    implementation("dev.jdtech.mpv:libmpv:1.0.0")
+    implementation("androidx.media3:media3-exoplayer:1.6.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
+    implementation("androidx.media3:media3-ui:1.6.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
