@@ -257,7 +257,7 @@ fun InterfacePanel(state: LauncherState, onOpen: (Panel) -> Unit) {
     val first = rememberFirstFocus()
     GlassPanel(tr("Interface")) {
         PanelList {
-            item { GlassRow(tr("Kanäle"), { onOpen(Panel.InterfaceApps) }, Modifier.focusRequester(first), leading = { AppsGridIconBox() }, chevron = true) }
+            item { GlassRow(tr("Player"), { onOpen(Panel.InterfaceApps) }, Modifier.focusRequester(first), leading = { AppsGridIconBox() }, chevron = true) }
             item { GlassRow(tr("Wetter"), { onOpen(Panel.Weather) }, icon = Icons.Outlined.Cloud, chevron = true) }
             item { GlassRow(tr("Apps-Design"), { onOpen(Panel.AppsDesign) }, icon = Icons.Outlined.Contrast, value = tr(state.appsDesign.title), chevron = true) }
             item {
@@ -308,7 +308,7 @@ fun DockCountPanel(state: LauncherState) {
 @Composable
 fun InterfaceAppsPanel(onOpen: (Panel) -> Unit) {
     val first = rememberFirstFocus()
-    GlassPanel(tr("Kanäle")) {
+    GlassPanel(tr("Player")) {
         PanelList {
             item { GlassRow(tr("Plex Player"), { onOpen(Panel.PlexChannels) }, Modifier.focusRequester(first), icon = Icons.Outlined.VideoLibrary, chevron = true) }
         }
@@ -334,7 +334,9 @@ fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (Lau
                     trailing = { GlassSwitch(state.showContinueWatching.on && plex.configured) })
             }
             item { GlassDivider() }
-            item {
+            // „Abspielen mit“ und „Vorspann überspringen“ sind hier ausgeblendet – beides gibt es in den Mediatheken
+            // unter Profil → Wiedergabe. Die Fenster dahinter bleiben erhalten.
+            if (false) item {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 GlassRow(tr("Abspielen mit"), { onOpen(Panel.PlexPlayer) }, icon = Icons.Outlined.PlayCircleOutline,
                     value = playerName(PlayerSettings.engine(ctx)), chevron = true)
@@ -345,7 +347,7 @@ fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (Lau
                     subtitle = tr("Andere installierte Apps"),
                     value = PlayerApps.label(ctx, PlayerSettings.externalApp(ctx)) ?: tr("Aus"), chevron = true)
             }
-            item {
+            if (false) item {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 GlassRow(tr("Vorspann überspringen"), { onOpen(Panel.IntroSkip) }, icon = Icons.Outlined.SkipNext,
                     subtitle = tr("Wenn der Plex-Server den Vorspann erkannt hat"),

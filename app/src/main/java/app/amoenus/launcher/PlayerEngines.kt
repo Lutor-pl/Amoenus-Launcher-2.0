@@ -36,7 +36,7 @@ data class MediaTrack(val id: String, val label: String, val selected: Boolean, 
 enum class TrackKind { Audio, Subtitle }
 
 /** Bildformat im Player. */
-enum class VideoFit { Original, Fill, Stretch, Zoom }
+enum class VideoFit { Original, Fill, Stretch, Zoom, ZoomH, ZoomV }
 
 /** Gemeinsame Schnittstelle für mpv und Media3 – die Oberfläche fragt den Zustand regelmäßig ab. */
 interface VideoEngine {
@@ -57,6 +57,12 @@ interface VideoEngine {
     val error: String?
     /** Seitenverhältnis des Bildes (Breite/Höhe, mit Pixelform), sobald bekannt. */
     val videoAspect: Float?
+    /** Was gerade vom Server ankommt (Bit/s), null = unbekannt. */
+    val inputBps: Long? get() = null
+    /** Bitrate des laufenden Films (Bild + Ton, Bit/s), null = unbekannt. */
+    val streamBps: Long? get() = null
+    /** Vorausgepufferte Sekunden, null = unbekannt. */
+    val bufferSec: Float? get() = null
     fun tracks(kind: TrackKind): List<MediaTrack>
     /** null = Untertitel aus. */
     fun select(kind: TrackKind, id: String?)
@@ -101,10 +107,11 @@ class VideoFrame(context: Context, val surface: SurfaceView, overlay: View?) : F
         val screen = w.toFloat() / h
         return when (fit) {
             VideoFit.Stretch -> w to h
-            VideoFit.Original, VideoFit.Zoom -> {
-                val z = if (fit == VideoFit.Zoom) zoom else 1f
+            VideoFit.Original, VideoFit.Zoom, VideoFit.ZoomH, VideoFit.ZoomV -> {
+                val zx = if (fit == VideoFit.Zoom || fit == VideoFit.ZoomH) zoom else 1f
+                val zy = if (fit == VideoFit.Zoom || fit == VideoFit.ZoomV) zoom else 1f
                 val (bw, bh) = if (a > screen) w.toFloat() to w / a else h * a to h.toFloat()
-                (bw * z).toInt() to (bh * z).toInt()
+                (bw * zx).toInt() to (bh * zy).toInt()
             }
             VideoFit.Fill -> if (a > screen) (h * a).toInt() to h else w to (w / a).toInt()
         }
@@ -404,6 +411,13 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
     private var vo = if (hwVideo) "mediacodec_embed" else "gpu"
     private fun hwdecFor(v: String) = when { !hwVideo -> "no"; v == "gpu" -> "mediacodec,mediacodec-copy"; else -> "mediacodec" }
 
+    override val inputBps: Long? get() = if (released) null else runCatching { mpv.getPropertyInt("cache-speed")?.toLong()?.times(8) }.getOrNull()
+    override val streamBps: Long? get() = if (released) null else runCatching {
+        val v = mpv.getPropertyDouble("video-bitrate") ?: 0.0; val a = mpv.getPropertyDouble("audio-bitrate") ?: 0.0
+        (v + a).toLong().takeIf { it > 0 }
+    }.getOrNull()
+    override val bufferSec: Float? get() = if (released) null else runCatching { mpv.getPropertyDouble("demuxer-cache-duration")?.toFloat() }.getOrNull()
+
     override val error: String? get() =
         if (!released && loaded && System.currentTimeMillis() - loadedAt > 6000 && mpv.getPropertyBoolean("idle-active") == true) "mpv" else null
 
@@ -597,8 +611,23 @@ class Media3Engine(context: Context, output: String = "auto") : VideoEngine {
     private var released = false
     private var lastPos = 0L
     override var videoAspect: Float? = null; private set
+    /** Empfangene Datenmengen der letzten Sekunden (Zeitpunkt, Bytes) für die Bandbreiten-Anzeige. */
+    private val samples = ArrayDeque<Pair<Long, Long>>()
+    override val inputBps: Long? get() = synchronized(samples) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        while (samples.isNotEmpty() && now - samples.first().first > 3000) samples.removeFirst()
+        samples.sumOf { it.second } * 8 / 3
+    }
+    override val streamBps: Long? get() = if (released) null else
+        ((player.videoFormat?.bitrate ?: -1).coerceAtLeast(0) + (player.audioFormat?.bitrate ?: -1).coerceAtLeast(0)).toLong().takeIf { it > 0 }
+    override val bufferSec: Float? get() = if (released) null else player.totalBufferedDuration / 1000f
 
     init {
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onBandwidthEstimate(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
+                synchronized(samples) { samples.addLast(android.os.SystemClock.elapsedRealtime() to totalBytesLoaded) }
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) { error = e.errorCodeName }
             override fun onPlaybackStateChanged(state: Int) { ended = state == Player.STATE_ENDED }

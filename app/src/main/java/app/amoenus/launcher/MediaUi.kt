@@ -149,7 +149,14 @@ fun PlexImage(
     contentScale: ContentScale = ContentScale.Crop,
     placeholder: Color = Color.White.copy(alpha = 0.07f),
 ) {
-    val bmp by produceState<Bitmap?>(images.cached(path, w, h), path, w, h) { value = images.load(path, w, h) }
+    val bmp by produceState<Bitmap?>(images.cached(path, w, h), path, w, h) {
+        if (value != null || path == null) return@produceState
+        // Bis zu drei Versuche mit kurzer Pause, falls der Server gerade nicht liefert
+        for (attempt in 0 until 3) {
+            images.load(path, w, h)?.let { value = it; return@produceState }
+            kotlinx.coroutines.delay(1500L * (attempt + 1))
+        }
+    }
     Box(modifier.background(placeholder)) {
         Crossfade(bmp, animationSpec = tween(250), label = "img") { b ->
             if (b != null) Image(b.asImageBitmap(), null, contentScale = contentScale, filterQuality = FilterQuality.Low, modifier = Modifier.fillMaxSize())

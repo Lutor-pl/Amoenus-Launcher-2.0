@@ -4,11 +4,14 @@
 package app.amoenus.launcher
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -40,10 +44,12 @@ import kotlinx.coroutines.launch
 
 /** Rundes Profilbild (Anfangsbuchstabe auf Plex-Orange; das Konto-Bild, wenn vorhanden). */
 @Composable
-fun Avatar(name: String?, size: androidx.compose.ui.unit.Dp, focused: Boolean = false) {
+fun Avatar(name: String?, size: androidx.compose.ui.unit.Dp, focused: Boolean = false, thumb: String? = null) {
     Box(Modifier.size(size).clip(CircleShape).background(if (focused) MediaUi.FocusText else MediaUi.Orange), contentAlignment = Alignment.Center) {
         Text((name?.firstOrNull() ?: '?').uppercase(), color = if (focused) MediaUi.Focus else MediaUi.FocusText,
             fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.Bold)
+        // Bild des Plex-Benutzers über den Anfangsbuchstaben legen, sobald es geladen ist
+        if (thumb != null) PlexImage(LocalMedia.current.images, thumb, 96, 96, Modifier.matchParentSize(), placeholder = androidx.compose.ui.graphics.Color.Transparent)
     }
 }
 
@@ -123,13 +129,13 @@ private fun SetPage(title: String, subtitle: String? = null, content: androidx.c
 @Composable
 fun AccountPage(env: MediaEnv) {
     var account by remember { mutableStateOf(env.cache["account"] as PlexUser?) }
-    LaunchedEffect(Unit) { if (account == null) env.source.account()?.let { account = it; env.cache["account"] = it } }
+    LaunchedEffect(env.refreshTick) { if (account == null) env.source.account()?.let { account = it; env.cache["account"] = it } }
     val (server, local) = env.source.serverLabel()
     val profile = Profiles.active?.fullName
     SetPage(account?.title ?: tr("Profil"), if (profile != null) tr("Plex-Konto · Amoenus-Profil „%s“").format(profile) else tr("Plex-Konto")) { first ->
         item {
             Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(account?.title, 44.dp)
+                Avatar(account?.title, 44.dp, thumb = account?.thumb)
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(account?.title ?: "…", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -156,6 +162,7 @@ fun SettingsPage(env: MediaEnv, page: String) {
         "playback" -> PlaybackPage(env)
         "players" -> PlayersPage()
         "intro" -> IntroPage()
+        else -> if (page.startsWith("server:")) ServerDashboardPage(env, page.removePrefix("server:"))
     }
 }
 
@@ -217,7 +224,7 @@ private fun ServersPage(env: MediaEnv) {
     var servers by remember { mutableStateOf<List<PlexServerInfo>?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { servers = env.source.servers().orEmpty() }
+    LaunchedEffect(Unit) { servers = env.source.servers().orEmpty().also { env.cache["servers"] = it } }
     SetPage(tr("Server"), tr("Server deines Plex-Kontos")) { first ->
         val list = servers
         when {
@@ -225,11 +232,9 @@ private fun ServersPage(env: MediaEnv) {
             list.isEmpty() -> item { Text(tr("Keine Server gefunden."), color = MediaUi.Soft, fontSize = 13.sp, modifier = Modifier.padding(8.dp).focusRequester(first).clickable { }) }
             else -> list.forEachIndexed { i, sv ->
                 item {
-                    SetRow(sv.name, {
-                        if (!sv.active) { busy = true; scope.launch { val ok = env.source.chooseServer(sv.id); busy = false; if (ok) env.reset() } }
-                    }, if (i == 0) Modifier.focusRequester(first) else Modifier,
+                    SetRow(sv.name, { env.open(MediaRoute.Settings("server:${sv.id}")) }, if (i == 0) Modifier.focusRequester(first) else Modifier,
                         subtitle = listOfNotNull(if (sv.owned) tr("eigener Server") else tr("geteilt"), if (sv.hasLocal) tr("im Heimnetz erreichbar") else null).joinToString(" · "),
-                        icon = Icons.Outlined.Dns, radio = sv.active)
+                        icon = Icons.Outlined.Dns, value = if (sv.active) tr("aktiv") else null, chevron = true)
                 }
             }
         }
@@ -301,7 +306,8 @@ private fun PlaybackPage(env: MediaEnv) {
             item { SetRow(t.first, { engine = k; PlayerSettings.setEngine(ctx, k) }, if (k == engine) Modifier.focusRequester(first) else Modifier, t.second, radio = k == engine) }
         }
         item { SetSection(tr("Weiteres")) }
-        item { SetRow(tr("Player-Auswahl"), { env.open(MediaRoute.Settings("players")) }, subtitle = tr("Andere installierte Apps"), value = ext ?: tr("Aus"), chevron = true) }
+        // Player-Auswahl ist hier ausgeblendet (gibt es im Launcher unter Player → Plex Player)
+        if (false) item { SetRow(tr("Player-Auswahl"), { env.open(MediaRoute.Settings("players")) }, subtitle = tr("Andere installierte Apps"), value = ext ?: tr("Aus"), chevron = true) }
         item { SetRow(tr("Vorspann überspringen"), { env.open(MediaRoute.Settings("intro")) }, subtitle = tr("Wenn der Plex-Server den Vorspann erkannt hat"),
             value = when (intro) { "off" -> tr("Aus"); "auto" -> tr("Automatisch"); else -> tr("Knopf anzeigen") }, chevron = true) }
     }
@@ -335,4 +341,158 @@ private fun IntroPage() {
         }
         item { Text(tr("Funktioniert bei Serien, deren Vorspann der Plex-Server erkannt hat (Plex Pass, „Intro-Erkennung“)."), color = MediaUi.Dim, fontSize = 11.5.sp, modifier = Modifier.padding(8.dp)) }
     }
+}
+
+// ================================================================================== Server-Dashboard
+
+/**
+ * Ein Server im Detail – wie das Dashboard der Plex-App: Auslastung (CPU, Arbeitsspeicher, Bandbreite) und wer
+ * gerade was schaut. Zahlen gibt Plex nur dem Besitzer und nur für den Server heraus, mit dem man verbunden ist.
+ */
+@Composable
+private fun ServerDashboardPage(env: MediaEnv, id: String) {
+    @Suppress("UNCHECKED_CAST")
+    val info = (env.cache["servers"] as List<PlexServerInfo>?)?.firstOrNull { it.id == id }
+    var stats by remember { mutableStateOf<ServerStats?>(null) }
+    var sessions by remember { mutableStateOf<List<ServerSession>?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val active = info?.active != false
+    if (active) LaunchedEffect(Unit) {
+        while (true) {
+            coroutineScope {
+                launch { stats = env.source.serverStats() }
+                launch { sessions = env.source.serverSessions() }
+            }
+            loaded = true
+            delay(5000)
+        }
+    }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
+    Box(Modifier.fillMaxSize().padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp)) {
+        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(MediaUi.Bg.copy(alpha = 0.55f))
+            .mediaGlass(RoundedCornerShape(20.dp)).trapFocus().padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(info?.name ?: env.source.serverLabel().first ?: tr("Server"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                val n = sessions?.size
+                Text(listOfNotNull(
+                    if (info?.owned == false) tr("geteilt") else tr("eigener Server"),
+                    if (active) tr("online") else null,
+                    n?.let { if (it == 1) tr("1 Wiedergabe") else tr("%d Wiedergaben").format(it) },
+                ).joinToString(" · ", prefix = "  ·  "), color = MediaUi.Dim, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                if (active) Text(tr("aktualisiert alle 5 s"), color = MediaUi.Dim, fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            if (!active) {
+                Text(tr("Auslastung und Wiedergaben gibt es nur für den Server, mit dem du gerade verbunden bist."), color = MediaUi.Soft, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    GlassChip(tr("Diesen Server verwenden"), {
+                        busy = true; scope.launch { val ok = env.source.chooseServer(id); busy = false; if (ok) env.reset() }
+                    }, Modifier.focusRequester(first), icon = Icons.Outlined.Dns)
+                    if (busy) MediaSpinner(Modifier.padding(start = 12.dp), 26.dp)
+                }
+                return@Column
+            }
+            val st = stats
+            if (st != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard(tr("CPU"), st.cpu.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.cpuPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
+                    st.cpu, st.cpuPlex, 100f, Modifier.weight(1f))
+                StatCard(tr("Arbeitsspeicher"), st.ram.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.ramPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
+                    st.ram, st.ramPlex, 100f, Modifier.weight(1f))
+                val total = st.bwLocal.zip(st.bwRemote) { a, b -> a + b }
+                StatCard(tr("Bandbreite"), total.lastOrNull()?.let { "%.1f Mbit/s".format(I18n.locale, it) },
+                    tr("Lokal %1\$.1f · Fern %2\$.1f").format(I18n.locale, st.bwLocal.lastOrNull() ?: 0f, st.bwRemote.lastOrNull() ?: 0f),
+                    st.bwLocal, st.bwRemote, null, Modifier.weight(1f))
+            } else if (loaded) Text(tr("Auslastung gibt Plex nur dem Besitzer des Servers heraus."), color = MediaUi.Soft, fontSize = 13.sp)
+            Spacer(Modifier.height(14.dp))
+            Text(tr("Läuft gerade").uppercase(I18n.locale), color = MediaUi.Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Spacer(Modifier.height(6.dp))
+            val list = sessions
+            when {
+                list == null && !loaded -> MediaSpinner(Modifier.padding(12.dp).focusRequester(first).focusable(), 28.dp)
+                list.isNullOrEmpty() -> Text(tr("Gerade schaut niemand."), color = MediaUi.Soft, fontSize = 14.sp,
+                    modifier = Modifier.padding(6.dp).focusRequester(first).focusable())
+                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(list, key = { i, it -> "${it.user}/${it.item.ratingKey}/$i" }) { i, se ->
+                        SessionRow(env, se, if (i == 0) Modifier.focusRequester(first) else Modifier)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCard(title: String, value: String?, sub: String?, a: List<Float>, b: List<Float>, max: Float?, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.07f))
+        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)).padding(12.dp)) {
+        Text(title.uppercase(I18n.locale), color = MediaUi.Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text(value ?: "–", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        sub?.let { Text(it, color = MediaUi.Soft, fontSize = 11.sp, maxLines = 1) }
+        Spacer(Modifier.height(6.dp))
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(40.dp)) {
+            val top = max ?: ((a + b).maxOrNull() ?: 0f).coerceAtLeast(1f) * 1.15f
+            fun line(v: List<Float>, c: Color, w: Float) {
+                if (v.size < 2) return
+                val dx = size.width / (v.size - 1)
+                val p = androidx.compose.ui.graphics.Path()
+                v.forEachIndexed { i, x -> val y = size.height - size.height * (x / top).coerceIn(0f, 1f); if (i == 0) p.moveTo(0f, y) else p.lineTo(i * dx, y) }
+                drawPath(p, c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w))
+            }
+            line(b, Color(0xFF7FB6D6), 1.dp.toPx())
+            line(a, MediaUi.Orange, 1.8.dp.toPx())
+        }
+    }
+}
+
+@Composable
+private fun SessionRow(env: MediaEnv, se: ServerSession, modifier: Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    var open by remember { mutableStateOf(false) }
+    val fg = if (focused) MediaUi.FocusText else Color.White
+    val dim = if (focused) MediaUi.FocusText.copy(alpha = 0.7f) else MediaUi.Soft
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.05f))
+        .clickable(interactionSource = interaction, indication = null) { open = !open }.padding(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(se.user, 32.dp, focused, se.userThumb)
+            Spacer(Modifier.width(10.dp))
+            PlexImage(env.images, se.item.thumb ?: se.item.grandparentThumb, 80, 120, Modifier.width(30.dp).height(44.dp).clip(RoundedCornerShape(4.dp)))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(listOfNotNull(se.item.displayTitle, se.item.episodeLine).joinToString(" – "), color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text("  ·  " + se.user + if (se.state == "paused") "  ·  " + tr("pausiert") else "", color = dim, fontSize = 12.sp, maxLines = 1)
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    se.tags.forEachIndexed { i, t ->
+                        val warn = i == 0 && se.transcoding
+                        Text(t, color = if (warn && !focused) MediaUi.Orange else fg, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.border(1.dp, if (warn && !focused) MediaUi.Orange else fg.copy(alpha = 0.45f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                    }
+                    Text(listOfNotNull(se.player, if (se.local) tr("Lokal") else tr("Fernzugriff"), se.kbps?.let { "%.1f Mbit/s".format(I18n.locale, it / 1000f) }).joinToString(" · "),
+                        color = dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(5.dp))
+                ProgressBar(if (se.duration > 0) se.viewOffset.toFloat() / se.duration else 0f, Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(fmtTime(se.viewOffset) + "\n" + tr("von %s").format(fmtTime(se.duration)), color = dim, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+        if (open) Text(listOfNotNull(
+            se.reason?.takeIf { it.isNotBlank() },
+            se.player?.let { tr("Gerät: %s").format(it) },
+            se.kbps?.let { tr("Datenrate: %s").format("%.1f Mbit/s".format(I18n.locale, it / 1000f)) },
+        ).joinToString("   ·   "), color = dim, fontSize = 12.sp, modifier = Modifier.padding(start = 82.dp, top = 6.dp))
+    }
+}
+
+private fun fmtTime(ms: Long): String {
+    val t = ms / 1000; val h = t / 3600; val m = (t % 3600) / 60; val sec = t % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }

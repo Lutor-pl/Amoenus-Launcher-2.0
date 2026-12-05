@@ -691,6 +691,13 @@ class PlexEngine(private val context: Context) {
         }.getOrNull()
     }
 
+    /** Name des angemeldeten Benutzers (blockierend, für Abfragen im Hintergrund). */
+    internal fun accountTitleBlocking(): String? = runCatching {
+        val t = token ?: return null
+        val o = JSONObject(read(open("https://plex.tv/api/v2/user", t, 10_000)))
+        o.optString("title").ifBlank { o.optString("username") }.ifBlank { null }
+    }.getOrNull()
+
     /** Benutzer von Plex Home (leer, wenn das Konto kein Plex Home hat). */
     suspend fun homeUsers(): List<PlexUser>? = withContext(Dispatchers.IO) {
         runCatching {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Movie
@@ -81,6 +82,7 @@ sealed interface MediaRoute {
     data object Home : MediaRoute { override val id = "home" }
     data object Search : MediaRoute { override val id = "search" }
     data object Watchlist : MediaRoute { override val id = "watchlist" }
+    data object History : MediaRoute { override val id = "history" }
     data object Account : MediaRoute { override val id = "account" }
     data class Settings(val page: String) : MediaRoute { override val id = "set:$page" }
     data class Section(val section: PlexSection) : MediaRoute { override val id = "sec:${section.key}" }
@@ -103,7 +105,7 @@ fun Modifier.remembered(mem: FocusMemory, key: String): Modifier = this
     .focusRequester(mem.req(key))
     .onFocusChanged { if (it.isFocused) mem.last = key }
 
-private val LocalMedia = staticCompositionLocalOf<MediaEnv> { error("MediaEnv fehlt") }
+internal val LocalMedia = staticCompositionLocalOf<MediaEnv> { error("MediaEnv fehlt") }
 
 /** Alles, was die Seiten brauchen. */
 class MediaEnv(
@@ -185,6 +187,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                             MediaRoute.Home -> HomePage(sections!!)
                             MediaRoute.Search -> SearchPage()
                             MediaRoute.Watchlist -> WatchlistPage()
+                            MediaRoute.History -> HistoryPage()
                             MediaRoute.Account -> AccountPage(env)
                             is MediaRoute.Settings -> SettingsPage(env, top.page)
                             is MediaRoute.Section -> SectionPage(top.section)
@@ -221,6 +224,7 @@ private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boo
         add(Triple(MediaRoute.Search as MediaRoute, tr("Suche"), Icons.Outlined.Search))
         add(Triple(MediaRoute.Home as MediaRoute, tr("Startseite"), Icons.Outlined.Home))
         add(Triple(MediaRoute.Watchlist as MediaRoute, tr("Watchlist"), Icons.Outlined.BookmarkBorder))
+        add(Triple(MediaRoute.History as MediaRoute, tr("Verlauf"), Icons.Outlined.History))
         sections.forEach { add(Triple(MediaRoute.Section(it) as MediaRoute, it.title, if (it.isShows) Icons.Outlined.Tv else Icons.Outlined.Movie)) }
     }
     Box(Modifier.fillMaxHeight().width(width)) {
@@ -245,7 +249,11 @@ private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boo
 private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, onClick: () -> Unit) {
     val env = LocalMedia.current
     var account by remember { mutableStateOf(env.cache["account"] as PlexUser?) }
-    LaunchedEffect(env.refreshTick) { if (account == null) env.source.account()?.let { account = it; env.cache["account"] = it } }
+    // Nach Profilwechsel (reset leert den Speicher, refreshTick ändert sich) Name und Bild neu holen
+    LaunchedEffect(env.refreshTick) {
+        (env.cache["account"] as PlexUser?)?.let { account = it; return@LaunchedEffect }
+        env.source.account()?.let { account = it; env.cache["account"] = it }
+    }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Row(
@@ -256,7 +264,7 @@ private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Bo
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(account?.title, 30.dp, focused)
+        Avatar(account?.title, 30.dp, focused, account?.thumb)
         if (expanded) {
             Spacer(Modifier.width(10.dp))
             Text(account?.title ?: tr("Profil"), color = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White,
@@ -1011,6 +1019,71 @@ private fun WatchlistPage() {
                 }
             }
         }
+    }
+}
+
+// ================================================================================== Verlauf
+
+/** Zuletzt Geschautes des aktiven Benutzers, nach Tagen gruppiert. */
+@Composable
+private fun HistoryPage() {
+    val env = LocalMedia.current
+    val mem = env.memory("history")
+    @Suppress("UNCHECKED_CAST")
+    var data by remember { mutableStateOf(env.cache["history.items"] as List<HistoryEntry>?) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(env.refreshTick) {
+        if (data != null) return@LaunchedEffect
+        val d = env.source.history(80)
+        if (d == null) failed = true else { data = d; env.cache["history.items"] = d }
+    }
+    LaunchedEffect(data) { data?.firstOrNull()?.let { delay(120); mem.restore("h/0") } }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Verlauf"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        }
+        (env.cache["account"] as PlexUser?)?.let {
+            Text(tr("Zuletzt geschaut von %s").format(it.title), color = MediaUi.Dim, fontSize = 12.sp, modifier = Modifier.padding(start = 36.dp, bottom = 8.dp))
+        }
+        val d = data
+        when {
+            failed -> Text(tr("Der Verlauf konnte nicht geladen werden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp))
+            d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
+            d.isEmpty() -> Text(tr("Noch nichts geschaut."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp))
+            else -> {
+                val groups = d.withIndex().groupBy { dayLabel(it.value.viewedAt) }
+                LazyVerticalGrid(
+                    GridCells.Fixed(5), contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 4.dp, bottom = 30.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    groups.forEach { (label, entries) ->
+                        item(key = "hdr$label", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                        }
+                        entries.forEach { (i, e) ->
+                            item(key = "h$i") {
+                                val clock = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, I18n.locale).format(java.util.Date(e.viewedAt))
+                                val sub = listOfNotNull(e.item.episodeLine, clock).joinToString(" · ")
+                                LandscapeCard(e.item, Dp.Unspecified, e.item.grandparentTitle ?: e.item.title, sub,
+                                    Modifier.fillMaxWidth().remembered(mem, "h/$i"), onFocus = { env.setBackdrop(e.item.backdropImage) }) { env.openItem(e.item) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun dayLabel(ms: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    fun dayIndex(t: Long) = java.util.Calendar.getInstance().apply { timeInMillis = t }.let { it.get(java.util.Calendar.YEAR) * 400 + it.get(java.util.Calendar.DAY_OF_YEAR) }
+    val diff = dayIndex(cal.timeInMillis) - dayIndex(ms)
+    return when {
+        diff <= 0 -> tr("Heute")
+        diff == 1 -> tr("Gestern")
+        diff < 7 -> java.text.SimpleDateFormat("EEEE", I18n.locale).format(java.util.Date(ms))
+        else -> java.text.SimpleDateFormat("d. MMMM yyyy", I18n.locale).format(java.util.Date(ms))
     }
 }
 

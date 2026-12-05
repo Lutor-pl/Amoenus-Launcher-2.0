@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Forward30
 import androidx.compose.material.icons.outlined.HighQuality
@@ -328,6 +330,26 @@ class PlayerActivity : ComponentActivity() {
         /** Kapitel-Kacheln unter der Bedienleiste (▼ öffnet, ▲ schließt). */
         var chaptersOpen by remember { mutableStateOf(false) }
         LaunchedEffect(osd) { if (!osd) chaptersOpen = false }
+        // Bandbreite: was gerade vom Server ankommt (1× pro Sekunde)
+        val bwHistory = remember { androidx.compose.runtime.mutableStateListOf<Float>() }
+        var bwNow by remember { mutableStateOf<Long?>(null) }
+        var bwStream by remember { mutableStateOf<Long?>(null) }
+        var bwBuffer by remember { mutableStateOf<Float?>(null) }
+        var bwOpen by remember { mutableStateOf(false) }
+        val bwLocal = remember { plex.serverIsLocal }
+        LaunchedEffect(osd) { if (!osd) bwOpen = false }
+        LaunchedEffect(s) {
+            while (true) {
+                val e = s.engine
+                val now = e.inputBps
+                bwNow = now
+                bwStream = e.streamBps ?: s.info.bitrate?.takeIf { it > 0 }?.times(1000L)
+                bwBuffer = e.bufferSec
+                bwHistory.add((now ?: 0L) / 1_000_000f)
+                if (bwHistory.size > 40) bwHistory.removeAt(0)
+                delay(1000)
+            }
+        }
         val skipFocus = remember { FocusRequester() }
         val nextFocus = remember { FocusRequester() }
 
@@ -501,16 +523,18 @@ class PlayerActivity : ComponentActivity() {
             AnimatedVisibility(osd || seekTarget != null, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize()) {
                     TopBar(s, position, duration, Modifier.align(Alignment.TopCenter))
+                    if (bwOpen) BandwidthPanel(bwHistory, bwNow, bwStream, bwBuffer, bwLocal, s.transcodeSession != null,
+                        Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (chaptersOpen) 210.dp else 150.dp))
                     Box(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
-                            .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 28.dp)
+                            .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 18.dp)
                     ) {
                         Column(Modifier.fillMaxWidth().mediaGlass(RoundedCornerShape(20.dp))
                             .focusProperties { canFocus = menu == Menu.None && suggestQuality == null }.focusGroup()
-                            .padding(horizontal = 22.dp, vertical = 16.dp)) {
+                            .padding(horizontal = 18.dp, vertical = 10.dp)) {
                             ProgressLine(seekTarget ?: position, duration, seekTarget != null, intro, credits, onSeek = { seekBy(it) })
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(6.dp))
                             Row(Modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
                                 // ▼ unter den Knöpfen: Kapitel-Kacheln einblenden
                                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && s.info.chapters.size > 1 && !chaptersOpen) {
@@ -518,21 +542,22 @@ class PlayerActivity : ComponentActivity() {
                                 } else false
                             }, verticalAlignment = Alignment.CenterVertically) {
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    GlassChip(tr("Von vorne"), { s.seek(0); touch() }, icon = Icons.Outlined.RestartAlt)
-                                    GlassChip(tr("Bildformat"), { menu = Menu.Format }, icon = Icons.Outlined.AspectRatio)
+                                    GlassChip(tr("Von vorne"), { s.seek(0); touch() }, icon = Icons.Outlined.RestartAlt, height = 30.dp, fontSize = 12f)
+                                    GlassChip(tr("Bildformat"), { menu = Menu.Format }, icon = Icons.Outlined.AspectRatio, height = 30.dp, fontSize = 12f)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    GlassChip(null, { seekBy(-10_000) }, icon = Icons.Outlined.Replay10, height = 44.dp)
+                                    GlassChip(null, { seekBy(-10_000) }, icon = Icons.Outlined.Replay10, height = 36.dp)
                                     GlassChip(null, { togglePlay() }, icon = if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                        height = 58.dp, modifier = Modifier.focusRequester(playFocus))
-                                    GlassChip(null, { seekBy(30_000) }, icon = Icons.Outlined.Forward30, height = 44.dp)
-                                    if (next != null) GlassChip(null, { next?.ratingKey?.let(playNext) }, icon = Icons.Outlined.SkipNext, height = 44.dp)
+                                        height = 46.dp, modifier = Modifier.focusRequester(playFocus))
+                                    GlassChip(null, { seekBy(30_000) }, icon = Icons.Outlined.Forward30, height = 36.dp)
+                                    if (next != null) GlassChip(null, { next?.ratingKey?.let(playNext) }, icon = Icons.Outlined.SkipNext, height = 36.dp)
                                 }
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                                    GlassChip(null, { menu = Menu.Audio }, icon = Icons.Outlined.Audiotrack)
-                                    GlassChip(null, { menu = Menu.Subtitles }, icon = Icons.Outlined.ClosedCaption)
-                                    GlassChip(null, { menu = Menu.Quality }, icon = Icons.Outlined.HighQuality)
-                                    GlassChip(null, { menu = Menu.Engine }, icon = Icons.Outlined.Tune)
+                                    BandwidthChip(bwNow, bwHistory) { bwOpen = !bwOpen; touch() }
+                                    GlassChip(null, { menu = Menu.Audio }, icon = Icons.Outlined.Audiotrack, height = 30.dp)
+                                    GlassChip(null, { menu = Menu.Subtitles }, icon = Icons.Outlined.ClosedCaption, height = 30.dp)
+                                    GlassChip(null, { menu = Menu.Quality }, icon = Icons.Outlined.HighQuality, height = 30.dp)
+                                    GlassChip(null, { menu = Menu.Engine }, icon = Icons.Outlined.Tune, height = 30.dp)
                                 }
                             }
                             if (chaptersOpen && s.info.chapters.size > 1) Chapters(s.info.chapters, position,
@@ -712,11 +737,11 @@ class PlayerActivity : ComponentActivity() {
                 drawRoundRect(MediaUi.Orange, Offset(0f, y - h / 2), Size(size.width * frac, h), CornerRadius(h / 2))
                 if (focused || seeking) drawCircle(Color.White, radius = 8.dp.toPx(), center = Offset(size.width * frac, y))
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(2.dp))
             Row(Modifier.fillMaxWidth()) {
-                Text(time(position), color = Color.White, fontSize = 15.sp)
+                Text(time(position), color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.weight(1f))
-                Text("-" + time((duration - position).coerceAtLeast(0)), color = MediaUi.Soft, fontSize = 15.sp)
+                Text("-" + time((duration - position).coerceAtLeast(0)), color = MediaUi.Soft, fontSize = 13.sp)
             }
         }
     }
@@ -734,9 +759,9 @@ class PlayerActivity : ComponentActivity() {
             listState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
             delay(60); runCatching { currentFocus.requestFocus() }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(8.dp))
         androidx.compose.foundation.lazy.LazyRow(
-            state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) { onClose(); true } else false
             },
@@ -745,19 +770,87 @@ class PlayerActivity : ComponentActivity() {
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 LaunchedEffect(focused) { if (focused) onActivity() }
-                Column(Modifier.width(168.dp).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusFrame(focused).clip(MediaUi.Card)
-                        .clickable(interactionSource = interaction, indication = null) { onPick(ch) }) {
-                        PlexImage(images, ch.thumb, 320, 180, Modifier.fillMaxSize())
-                        if (ch.thumb == null) Text(time(ch.startMs), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.align(Alignment.Center))
-                        if (i == currentIdx) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(MediaUi.Orange))
+                Box(Modifier.width(104.dp).aspectRatio(2f).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)
+                    .focusFrame(focused).clip(RoundedCornerShape(8.dp))
+                    .clickable(interactionSource = interaction, indication = null) { onPick(ch) }) {
+                    PlexImage(images, ch.thumb, 240, 120, Modifier.fillMaxSize())
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                        .padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 4.dp)) {
+                        Text(ch.title ?: tr("Kapitel %d").format(i + 1), color = Color.White, fontSize = 10.sp,
+                            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 12.sp)
+                        Text(time(ch.startMs), color = Color.White.copy(alpha = 0.75f), fontSize = 9.sp, lineHeight = 11.sp)
                     }
-                    Text(ch.title ?: tr("Kapitel %d").format(i + 1), color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp,
-                        fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 5.dp))
-                    Text(time(ch.startMs), color = MediaUi.Dim, fontSize = 11.sp)
+                    if (i == currentIdx) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(MediaUi.Orange))
                 }
             }
+        }
+    }
+
+    /** Kachel in der Bedienleiste: aktuelle Datenrate vom Server mit kleiner Kurve. OK klappt das Detail auf. */
+    @Composable
+    private fun BandwidthChip(bps: Long?, history: List<Float>, onClick: () -> Unit) {
+        val interaction = remember { MutableInteractionSource() }
+        val focused by interaction.collectIsFocusedAsState()
+        val fg = if (focused) MediaUi.FocusText else Color.White
+        Row(
+            Modifier.height(30.dp).clip(RoundedCornerShape(15.dp))
+                .background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.12f))
+                .border(1.dp, if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.28f), RoundedCornerShape(15.dp))
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Download, null, tint = fg, modifier = Modifier.size(15.dp))
+            Text(" " + mbit(bps), color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+            Sparkline(history.takeLast(16), fg, null, Modifier.width(26.dp).height(12.dp))
+        }
+    }
+
+    private fun mbit(bps: Long?): String = when {
+        bps == null -> "–"
+        bps >= 10_000_000 -> "%d Mbit/s".format(bps / 1_000_000)
+        bps >= 1_000_000 -> "%.1f Mbit/s".format(I18n.locale, bps / 1_000_000f)
+        else -> "%d kbit/s".format(bps / 1000)
+    }
+
+    @Composable
+    private fun Sparkline(values: List<Float>, color: Color, reference: Float?, modifier: Modifier) {
+        Canvas(modifier) {
+            if (values.size < 2) return@Canvas
+            val max = (values.maxOrNull() ?: 0f).coerceAtLeast(reference ?: 0f).coerceAtLeast(0.5f) * 1.1f
+            val dx = size.width / (values.size - 1)
+            val path = androidx.compose.ui.graphics.Path()
+            values.forEachIndexed { i, v ->
+                val x = i * dx; val y = size.height - size.height * (v / max)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
+            reference?.let { r ->
+                val y = size.height - size.height * (r / max)
+                drawLine(Color.White.copy(alpha = 0.4f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+            }
+        }
+    }
+
+    /** Aufgeklapptes Detail: Verlauf, Film-Bitrate (gestrichelt), Puffer, Verbindung. */
+    @Composable
+    private fun BandwidthPanel(history: List<Float>, now: Long?, stream: Long?, buffer: Float?, local: Boolean, transcoded: Boolean, modifier: Modifier) {
+        Column(modifier.width(300.dp).clip(RoundedCornerShape(16.dp)).background(MediaUi.Bg.copy(alpha = 0.72f))
+            .mediaGlass(RoundedCornerShape(16.dp)).padding(14.dp)) {
+            Text(tr("Datenfluss vom Server"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Sparkline(history, MediaUi.Orange, stream?.let { it / 1_000_000f }, Modifier.fillMaxWidth().height(48.dp))
+            Spacer(Modifier.height(8.dp))
+            @Composable fun line(k: String, v: String) = Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                Text(k, color = MediaUi.Soft, fontSize = 12.sp, modifier = Modifier.weight(1f)); Text(v, color = Color.White, fontSize = 12.sp)
+            }
+            line(tr("Gerade"), mbit(now))
+            line(tr("Film-Bitrate (gestrichelt)"), mbit(stream))
+            line(tr("Puffer"), buffer?.let { "%d s".format(it.toInt()) } ?: "–")
+            line(tr("Verbindung"), (if (local) tr("Lokal") else tr("Fernzugriff")) + " · " + (if (transcoded) tr("Transkodiert") else tr("Original")))
         }
     }
 
@@ -829,30 +922,38 @@ class PlayerActivity : ComponentActivity() {
                     s.fit = fit; s.zoom = 1f; s.applyFit(); onClose()
                 }
             }
-            // Stufenloser Zoom: ◀ ▶ ändert sofort sichtbar, OK schließt
-            val interaction = remember { MutableInteractionSource() }
-            val focused by interaction.collectIsFocusedAsState()
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(if (focused) MediaUi.Focus else Color.Transparent)
-                    .then(if (s.fit == VideoFit.Zoom) Modifier.focusRequester(first) else Modifier)
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        val step = when (ev.key) { Key.DirectionLeft -> -0.02f; Key.DirectionRight -> 0.02f; else -> return@onPreviewKeyEvent false }
-                        val base = if (s.fit == VideoFit.Zoom) s.zoom else 1f
-                        s.fit = VideoFit.Zoom; s.zoom = (base + step).coerceIn(1f, 1.6f); s.applyFit()
-                        true
-                    }
-                    .clickable(interactionSource = interaction, indication = null) { if (s.fit != VideoFit.Zoom) { s.fit = VideoFit.Zoom; s.applyFit() }; onClose() }
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.width(30.dp)) {
-                    if (s.fit == VideoFit.Zoom) Icon(Icons.Outlined.Check, null, tint = if (focused) MediaUi.FocusText else MediaUi.Orange, modifier = Modifier.size(20.dp))
+            // Stufenloser Zoom (beide Achsen, nur Breite, nur Höhe): ◀ ▶ ändert sofort sichtbar, OK schließt
+            ZoomRow(s, VideoFit.Zoom, tr("Zoom  ◀ ▶"), first, onClose)
+            ZoomRow(s, VideoFit.ZoomH, tr("Zoomen horizontal  ◀ ▶"), first, onClose)
+            ZoomRow(s, VideoFit.ZoomV, tr("Zoomen vertikal  ◀ ▶"), first, onClose)
+        }
+    }
+
+    @Composable
+    private fun ZoomRow(s: PlaybackSession, mode: VideoFit, label: String, first: FocusRequester, onClose: () -> Unit) {
+        val interaction = remember { MutableInteractionSource() }
+        val focused by interaction.collectIsFocusedAsState()
+        val active = s.fit == mode
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(if (focused) MediaUi.Focus else Color.Transparent)
+                .then(if (active) Modifier.focusRequester(first) else Modifier)
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val step = when (ev.key) { Key.DirectionLeft -> -0.02f; Key.DirectionRight -> 0.02f; else -> return@onPreviewKeyEvent false }
+                    val base = if (s.fit == mode) s.zoom else 1f
+                    s.fit = mode; s.zoom = (base + step).coerceIn(1f, 1.6f); s.applyFit()
+                    true
                 }
-                Text(tr("Zoom  ◀ ▶"), color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Text("%d %%".format(((if (s.fit == VideoFit.Zoom) s.zoom else 1f) * 100).toInt()), color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                .clickable(interactionSource = interaction, indication = null) { if (s.fit != mode) { s.fit = mode; s.zoom = 1f; s.applyFit() }; onClose() }
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(30.dp)) {
+                if (active) Icon(Icons.Outlined.Check, null, tint = if (focused) MediaUi.FocusText else MediaUi.Orange, modifier = Modifier.size(20.dp))
             }
+            Text(label, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text("%d %%".format(((if (active) s.zoom else 1f) * 100).toInt()), color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
     }
 

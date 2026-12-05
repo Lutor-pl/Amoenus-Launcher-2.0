@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -130,7 +131,29 @@ interface MediaSource {
     suspend fun chooseServer(id: String?): Boolean
     /** Name des Servers, mit dem gerade gesprochen wird, und ob im Heimnetz. */
     fun serverLabel(): Pair<String?, Boolean>
+    /** Zuletzt Geschautes des aktiven Benutzers, neueste zuerst. */
+    suspend fun history(count: Int): List<HistoryEntry>? = null
+    /** Auslastung des aktiven Servers (nur für den Besitzer), null = nicht verfügbar. */
+    suspend fun serverStats(): ServerStats? = null
+    /** Laufende Wiedergaben auf dem aktiven Server, null = nicht verfügbar. */
+    suspend fun serverSessions(): List<ServerSession>? = null
 }
+
+/** Eintrag im Verlauf: Titel und Zeitpunkt (ms). */
+data class HistoryEntry(val item: PlexMediaItem, val viewedAt: Long)
+
+/** Verlauf der Auslastung (älteste zuerst): CPU/RAM in %, Bandbreite in Mbit/s. */
+data class ServerStats(
+    val cpu: List<Float>, val cpuPlex: List<Float>, val ram: List<Float>, val ramPlex: List<Float>,
+    val bwLocal: List<Float>, val bwRemote: List<Float>,
+)
+
+/** Eine laufende Wiedergabe auf dem Server. */
+data class ServerSession(
+    val user: String, val userThumb: String?, val item: PlexMediaItem, val player: String?, val local: Boolean,
+    val state: String, val transcoding: Boolean, val tags: List<String>, val kbps: Int?, val viewOffset: Long, val duration: Long,
+    val reason: String?,
+)
 
 /** Bilder für die Oberfläche. */
 interface ImageSource {
@@ -268,6 +291,68 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
     override suspend fun chooseServer(id: String?) = engine.chooseServer(id)
     override fun serverLabel(): Pair<String?, Boolean> = engine.serverName to engine.serverIsLocal
 
+    override suspend fun history(count: Int): List<HistoryEntry>? = io {
+        engine.ensureServer()
+        // Konto auf diesem Server finden (Besitzer = 1, Plex-Home-Benutzer eigene Nummer)
+        val me = runCatching { engine.accountTitleBlocking() }.getOrNull()
+        val accounts = runCatching { container("/accounts")?.optJSONArray("Account") }.getOrNull()
+        val id = accounts?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+            .firstOrNull { me != null && it.optString("name").equals(me, true) }?.optInt("id") }
+        val q = (if (id != null) "&accountID=$id" else "") + "&X-Plex-Container-Start=0&X-Plex-Container-Size=$count"
+        val md = container("/status/sessions/history/all?sort=viewedAt:desc$q")?.optJSONArray("Metadata") ?: return@io emptyList()
+        val raw = (0 until md.length()).mapNotNull { md.optJSONObject(it) }
+        // Vollständige Daten (Bilder, Fortschritt) nachladen, soweit die Titel noch existieren
+        val keys = raw.mapNotNull { it.s("ratingKey") }.distinct()
+        val full = if (keys.isEmpty()) emptyMap() else runCatching {
+            keys.chunked(40).flatMap { c -> engine.metadata(container("/library/metadata/${c.joinToString(",")}")) }.associateBy { it.ratingKey }
+        }.getOrDefault(emptyMap())
+        raw.mapNotNull { o ->
+            val item = full[o.s("ratingKey")] ?: runCatching { PlexMediaItem.fromJson(o) }.getOrNull() ?: return@mapNotNull null
+            HistoryEntry(item, o.optLong("viewedAt") * 1000)
+        }
+    }
+
+    override suspend fun serverStats(): ServerStats? = io {
+        val r = container("/statistics/resources?timespan=6")?.optJSONArray("StatisticsResources") ?: return@io null
+        val res = (0 until r.length()).mapNotNull { r.optJSONObject(it) }.sortedBy { it.optLong("at") }.takeLast(40)
+        fun f(k: String) = res.map { it.optDouble(k, 0.0).toFloat() }
+        val bwArr = runCatching { container("/statistics/bandwidth?timespan=6")?.optJSONArray("StatisticsBandwidth") }.getOrNull()
+        val bw = bwArr?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        val times = bw.map { it.optLong("at") }.distinct().sorted().takeLast(40)
+        val step = times.zipWithNext { a, b -> b - a }.filter { it > 0 }.minOrNull() ?: 6L
+        fun rate(lan: Boolean) = times.map { t -> bw.filter { it.optLong("at") == t && it.optBoolean("lan") == lan }.sumOf { it.optLong("bytes") } * 8f / step / 1_000_000f }
+        ServerStats(f("hostCpuUtilization"), f("processCpuUtilization"), f("hostMemoryUtilization"), f("processMemoryUtilization"), rate(true), rate(false))
+    }
+
+    override suspend fun serverSessions(): List<ServerSession>? = io {
+        val md = container("/status/sessions")?.optJSONArray("Metadata") ?: return@io emptyList()
+        (0 until md.length()).mapNotNull { md.optJSONObject(it) }.map { o ->
+            val user = o.optJSONObject("User"); val player = o.optJSONObject("Player"); val sess = o.optJSONObject("Session")
+            val tc = o.optJSONObject("TranscodeSession"); val media = o.optJSONArray("Media")?.optJSONObject(0)
+            val transcoding = tc != null && (tc.optString("videoDecision") == "transcode" || tc.optString("audioDecision") == "transcode")
+            val tags = buildList {
+                add(when { transcoding -> tr("Transkodiert"); tc != null -> tr("Direct Stream"); else -> tr("Direct Play") })
+                media?.let { m ->
+                    val res = m.s("videoResolution")?.let { if (it.equals("4k", true)) "4K" else if (it.all(Char::isDigit)) "${it}p" else it.uppercase() }
+                    val vc = m.s("videoCodec")?.uppercase()
+                    listOfNotNull(res, vc).joinToString(" ").takeIf { it.isNotBlank() }?.let { src ->
+                        val target = tc?.takeIf { transcoding }?.optInt("height")?.takeIf { it > 0 }?.let { "${it}p" }
+                        add(if (target != null) "$src → $target" else src)
+                    }
+                    m.s("audioCodec")?.let { add(listOfNotNull(codecName(it) ?: it.uppercase(), channelsName(m.optInt("audioChannels"))).joinToString(" ")) }
+                }
+            }
+            ServerSession(
+                user = user?.s("title") ?: "?", userThumb = user?.s("thumb"), item = PlexMediaItem.fromJson(o),
+                player = listOfNotNull(player?.s("title"), player?.s("product")).firstOrNull(),
+                local = sess?.optString("location") == "lan" || player?.optBoolean("local") == true,
+                state = player?.s("state") ?: "playing", transcoding = transcoding, tags = tags,
+                kbps = sess?.optInt("bandwidth")?.takeIf { it > 0 }, viewOffset = o.optLong("viewOffset"), duration = o.optLong("duration"),
+                reason = tc?.takeIf { transcoding }?.let { t -> listOfNotNull(tr("Bild wird umgewandelt").takeIf { t.optString("videoDecision") == "transcode" }, tr("Ton wird umgewandelt").takeIf { t.optString("audioDecision") == "transcode" }).joinToString(" · ") },
+            )
+        }
+    }
+
     fun imageUrl(path: String, w: Int, h: Int) = engine.transcodeUrl(path, w, h)
 
     companion object {
@@ -347,21 +432,37 @@ class PlexImages(context: Context, private val library: PlexLibrary) : ImageSour
         return gate.withPermit {
             memory.get(n) ?: withContext(Dispatchers.IO) {
                 val f = File(dir, n)
-                if (!f.exists()) runCatching {
-                    val c = URL(library.imageUrl(path, w, h)).openConnection() as HttpURLConnection
-                    c.connectTimeout = 10_000; c.readTimeout = 15_000
-                    try {
-                        if (c.responseCode == 200) {
-                            val tmp = File(dir, "$n.part")
-                            c.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
-                            tmp.renameTo(f)
-                        }
-                    } finally { c.disconnect() }
+                // Liegt eine kaputte Datei im Zwischenspeicher, wird sie verworfen und neu geholt
+                decode(f) ?: run {
+                    f.delete()
+                    val tmp = File(dir, "$n.part")
+                    val code = runCatching { fetch(library.imageUrl(path, w, h), tmp) }
+                        .onFailure { android.util.Log.w("AmoenusImg", "Bild fehlgeschlagen: $path – ${it.javaClass.simpleName}: ${it.message}") }
+                        .getOrNull()
+                    if (code == 200 && tmp.length() > 0) tmp.renameTo(f)
+                    else { tmp.delete(); if (code != null) android.util.Log.w("AmoenusImg", "Bild $path: HTTP $code") }
+                    decode(f) ?: run { f.delete(); null }
                 }
-                if (!f.exists()) null
-                else runCatching { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) }.getOrNull()
             }?.also { memory.put(n, it) }
         }
+    }
+
+    private fun decode(f: File): Bitmap? = if (!f.exists() || f.length() == 0L) null
+        else runCatching { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) }.getOrNull()
+
+    /**
+     * Bild herunterladen – mit harter Obergrenze: Nach 20 s oder sobald die Kachel nicht mehr gebraucht wird,
+     * wird die Verbindung getrennt. So bleibt kein Ladeplatz dauerhaft belegt.
+     */
+    private suspend fun fetch(url: String, target: File): Int = kotlinx.coroutines.coroutineScope {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 8_000; c.readTimeout = 10_000
+        val guard = launch { try { kotlinx.coroutines.delay(20_000) } finally { runCatching { c.disconnect() } } }
+        try {
+            val code = c.responseCode
+            if (code == 200) c.inputStream.use { inp -> target.outputStream().use { inp.copyTo(it) } }
+            code
+        } finally { guard.cancel(); runCatching { c.disconnect() } }
     }
 
     fun clear() = memory.evictAll()
