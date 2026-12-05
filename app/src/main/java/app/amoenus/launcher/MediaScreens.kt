@@ -532,7 +532,7 @@ private fun HoverPreview(item: PlexMediaItem?, modifier: Modifier = Modifier) {
 
 /** Hochformat-Poster mit Titel; Haken bei gesehen, Zahl der ungesehenen Folgen bei Serien. */
 @Composable
-private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modifier, bare: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     val env = LocalMedia.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -543,7 +543,8 @@ private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modi
             WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
             item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
         }
-        Text(item.title, color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        // Ohne Titel, wo er ohnehin groß darüber steht (Reihen, Detailseite)
+        if (!bare) Text(item.title, color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp, start = 2.dp))
     }
 }
@@ -648,7 +649,7 @@ private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory,
                 val k = "$rowKey/${it.ratingKey}"
                 if (landscape) LandscapeCard(it, 232.dp, it.displayTitle, it.episodeLine ?: it.remainingMinutes?.let { r -> tr("noch %s").format(formatMinutes(r)) },
                     Modifier.remembered(mem, k), bare = bare, onFocus = { onFocusItem(it) }) { onClick(it) }
-                else PosterCard(it, 116.dp, Modifier.remembered(mem, k), onFocus = { onFocusItem(it) }) { onClick(it) }
+                else PosterCard(it, 116.dp, Modifier.remembered(mem, k), bare = bare, onFocus = { onFocusItem(it) }) { onClick(it) }
             }
         }
         }
@@ -709,7 +710,7 @@ private fun HomePage(sections: List<PlexSection>) {
                         Spacer(Modifier.weight(1f))
                         RowProgress(focusedItem)
                         ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
-                            onFocusItem = { hoveredItem = it }, compact = true) { env.openItem(it) }
+                            onFocusItem = { hoveredItem = it }, compact = true, bare = true) { env.openItem(it) }
                     }
                 }
             }
@@ -825,7 +826,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                     Spacer(Modifier.weight(1f))
                     firstRow?.let { (r, landscape) ->
                         RowProgress(shown, heroAlpha)
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = r.first == "prog",
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = true,
                             modifier = rowFocus.focusRequester(firstRowFocus).focusGroup()) { open(r.first, it) }
                     }
                 }
@@ -837,7 +838,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                     Column(Modifier.fillParentMaxHeight().pinRow(index).then(rowFocus)) {
                         Spacer(Modifier.weight(1f))
                         RowProgress(shown)
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = r.first == "prog",
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = true,
                             modifier = if (firstRow == null && i == 0) Modifier.focusRequester(firstRowFocus).focusGroup() else Modifier) { open(r.first, it) }
                     }
                 }
@@ -1091,7 +1092,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                         val shown = if (w != null) ep.copy(viewCount = if (w) 1 else 0, viewOffset = if (w) null else ep.viewOffset) else ep
                         LandscapeCard(shown, 220.dp, listOfNotNull(ep.index?.let { tr("F%d").format(it) }, ep.title).joinToString(" · "),
                             ep.duration?.let { formatMinutes((it / 60000).toInt()) },
-                            Modifier.remembered(mem, "e/${ep.ratingKey}"), onFocus = { focused = ep }) {
+                            Modifier.remembered(mem, "e/${ep.ratingKey}"), bare = true, onFocus = { focused = ep }) {
                             ep.ratingKey?.let { k -> env.actions.play(k, if (shown.progress != null) -1 else 0) }
                         }
                     }
@@ -1100,7 +1101,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                 RowTitle(tr("Ähnliche Filme"))
                 LazyRow(contentPadding = PaddingValues(start = 36.dp, end = 36.dp, bottom = 24.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(similar, key = { it.ratingKey ?: it.key }) { m ->
-                        PosterCard(m, 112.dp, Modifier.remembered(mem, "m/${m.ratingKey}")) { env.openItem(m) }
+                        PosterCard(m, 112.dp, Modifier.remembered(mem, "m/${m.ratingKey}"), bare = true) { env.openItem(m) }
                     }
                 }
             } else Spacer(Modifier.height(30.dp))
