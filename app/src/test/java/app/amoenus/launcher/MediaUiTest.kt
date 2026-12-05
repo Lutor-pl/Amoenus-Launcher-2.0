@@ -362,6 +362,9 @@ class MediaUiTest {
         keys("R", "R")
         rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
         shot("17b-watchlist-gewischt")
+        keys("OK")
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        assertTrue("OK auf der Watchlist soll abspielen: $played", played.isNotEmpty())
     }
 
     @Test fun accountAndSettings() {

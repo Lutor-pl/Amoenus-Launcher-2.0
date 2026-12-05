@@ -1341,31 +1341,41 @@ private fun WatchlistPage() {
     }
     LaunchedEffect(data) { data?.first?.firstOrNull()?.let { delay(120); mem.restore("w/${it.ratingKey}") } }
     val (shownW, hoverW) = rememberHover()
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Watchlist"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            data?.let { (items, missing) ->
-                Text(listOfNotNull(if (items.size == 1) tr("1 Titel") else tr("%d Titel").format(items.size),
-                    if (missing > 0) tr("%d nicht auf deinem Server").format(missing) else null).joinToString(" · "), color = MediaUi.Dim, fontSize = 12.sp)
-            }
-        }
-        val d = data
-        when {
-            failed -> EmptyNote(tr("Die Watchlist konnte nicht geladen werden.") + (env.source.watchlistError()?.let { " ($it)" } ?: ""))
-            d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
-            d.first.isEmpty() -> EmptyNote(tr("Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen."))
-            // Großes Info-Fenster über den ganzen freien Platz, darunter die Titel in einer Reihe (◀ ▶)
-            else -> Column(Modifier.fillMaxSize()) {
-                HoverPreview(shownW ?: d.first.firstOrNull(), Modifier.weight(1f).padding(top = 6.dp), height = null, summaryLines = 6)
-                Spacer(Modifier.height(10.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    items(d.first, key = { it.ratingKey ?: it.key }) {
-                        PosterCard(it, 116.dp, Modifier.remembered(mem, "w/${it.ratingKey}"), onFocus = { hoverW(it) }) { env.openItem(it) }
+    val d = data
+    when {
+        failed -> Column { WatchlistHeader(null); EmptyNote(tr("Die Watchlist konnte nicht geladen werden.") + (env.source.watchlistError()?.let { " ($it)" } ?: "")) }
+        d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
+        d.first.isEmpty() -> Column { WatchlistHeader(d); EmptyNote(tr("Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen.")) }
+        // Wie „Weiterschauen“: großes Bild, schwebender Text, Fortschritt über der Reihe, nackte Kacheln unten.
+        // OK spielt Filme sofort ab (darunter liegt die Detailseite); Serien öffnen ihre Seite.
+        else -> {
+            val shown = shownW ?: d.first.first()
+            LaunchedEffect(shown) { env.setBackdrop(shown.backdropImage) }
+            Box(Modifier.fillMaxSize()) {
+                HeroArt(shown)
+                HeroInfo(shown)
+                Column(Modifier.fillMaxSize()) {
+                    Spacer(Modifier.weight(1f))
+                    RowProgress(shown)
+                    ItemRow(tr("Watchlist") + "  ·  " + watchlistCount(d), d.first, mem, "w", landscape = false, onFocusItem = { hoverW(it) }, compact = true) {
+                        if (it.isShow || it.isSeason) env.openItem(it) else env.resume(it)
                     }
+                    Spacer(Modifier.height(RowLift))
                 }
-                Spacer(Modifier.height(RowLift))
             }
         }
+    }
+}
+
+private fun watchlistCount(d: Pair<List<PlexMediaItem>, Int>) = listOfNotNull(
+    if (d.first.size == 1) tr("1 Titel") else tr("%d Titel").format(d.first.size),
+    if (d.second > 0) tr("%d nicht auf deinem Server").format(d.second) else null).joinToString(" · ")
+
+@Composable
+private fun WatchlistHeader(d: Pair<List<PlexMediaItem>, Int>?) {
+    Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("Watchlist"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        d?.let { Text(watchlistCount(it), color = MediaUi.Dim, fontSize = 12.sp) }
     }
 }
 
