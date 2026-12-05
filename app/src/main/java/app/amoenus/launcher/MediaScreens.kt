@@ -1012,7 +1012,8 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
     Box(Modifier.fillMaxSize()) {
         // Großes Bild oben rechts: bei Serien das Standbild der gewählten Folge, bei Filmen das Filmbild
         val bigArt = if (isShowPage) current.thumb ?: main.backdropImage else main.backdropImage
-        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight(0.80f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+        // Gleiche Größe wie überall in den Mediatheken (64 % der Höhe)
+        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight(0.64f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
             .featherSides(left = 0.32f, bottom = 0.32f)) {
             AnimatedContent(bigArt, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) }, label = "art") { p ->
                 PlexImage(env.images, p, 960, 540, Modifier.fillMaxSize(), placeholder = Color.Transparent)
@@ -1034,10 +1035,12 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                     Spacer(Modifier.height(8.dp))
                     Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
                 }
-                if (resumable) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
-                    ProgressBar(current.progress ?: 0f, Modifier.width(180.dp))
-                    current.remainingMinutes?.let { Text(tr("noch %s").format(formatMinutes(it)), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp)) }
-                }
+            }
+            Spacer(Modifier.weight(1f))
+            // Unten, bündig mit den Staffeln: fester Platz für den Fortschritt (springt nicht, auch wenn er fehlt),
+            // darunter die Knöpfe – beides mit demselben Abstand
+            Column(Modifier.padding(start = 36.dp)) {
+                Box(Modifier.width(232.dp).height(4.dp)) { if (resumable) ProgressBar(current.progress ?: 0f, Modifier.fillMaxSize()) }
                 Spacer(Modifier.height(14.dp))
                 // Die Knöpfe dürfen breiter sein als die Textspalte – sonst wird der letzte abgeschnitten (eckig) oder fehlt
                 Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1071,7 +1074,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                     GlassChip(null, { moreOpen = true }, icon = Icons.Outlined.MoreHoriz, modifier = Modifier.remembered(mem, "btn/more"))
                 }
             }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(14.dp))
             // Unten: Staffeln + Folgen bzw. ähnliche Filme
             if (isShowPage) {
                 if (seasons.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 36.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
