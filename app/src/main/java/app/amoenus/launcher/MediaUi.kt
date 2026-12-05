@@ -204,3 +204,12 @@ fun SoftBackdrop(images: ImageSource, path: String?, modifier: Modifier = Modifi
         })
     }
 }
+
+/** Wie [trapFocus], aber ▶ darf hinaus (Seitenfenster: rechts geht es zurück zum Inhalt). */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+fun Modifier.trapFocusExceptRight(): Modifier = this
+    .focusProperties {
+        @Suppress("DEPRECATION")
+        exit = { if (it == androidx.compose.ui.focus.FocusDirection.Right) androidx.compose.ui.focus.FocusRequester.Default else androidx.compose.ui.focus.FocusRequester.Cancel }
+    }
+    .focusGroup()

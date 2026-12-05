@@ -139,6 +139,8 @@ interface MediaSource {
     suspend fun serverSessions(): List<ServerSession>? = null
     /** Geschwindigkeit vom Server zu diesem Gerät messen (Mbit/s), null = nicht möglich. */
     suspend fun measureSpeed(): Float? = null
+    /** „Internet-Upload-Geschwindigkeit“ aus den Einstellungen des Plex-Servers (Mbit/s), null = nicht gesetzt. */
+    suspend fun serverUploadMbit(): Int? = null
 }
 
 /** Eintrag im Verlauf: Titel und Zeitpunkt (ms). */
@@ -282,7 +284,11 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
     }
 
     override suspend fun setWatchlist(item: PlexMediaItem, on: Boolean): Boolean = io {
-        val id = item.guid?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return@io false
+        // Die Watchlist kennt nur Plex-Kennungen (plex://movie/…). Ältere Zuordnungen (imdb, tmdb …) haben keine.
+        val g = item.guid?.takeIf { it.startsWith("plex://") }
+            ?: item.ratingKey?.let { rk -> container("/library/metadata/$rk")?.optJSONArray("Metadata")?.optJSONObject(0)?.s("guid") }?.takeIf { it.startsWith("plex://") }
+            ?: run { android.util.Log.w("AmoenusPlex", "Watchlist: keine Plex-Kennung für ${item.title} (${item.guid})"); return@io false }
+        val id = g.substringAfterLast('/')
         engine.discover("/actions/${if (on) "addToWatchlist" else "removeFromWatchlist"}?ratingKey=$id", "PUT") != null
     } ?: false
 
@@ -312,6 +318,13 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
             val item = full[o.s("ratingKey")] ?: runCatching { PlexMediaItem.fromJson(o) }.getOrNull() ?: return@mapNotNull null
             HistoryEntry(item, o.optLong("viewedAt") * 1000)
         }
+    }
+
+    override suspend fun serverUploadMbit(): Int? = io {
+        engine.ensureServer()
+        val arr = container("/:/prefs")?.optJSONArray("Setting") ?: return@io null
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.firstOrNull { it.optString("id") == "WanTotalMaxUploadRate" }
+            ?.optString("value")?.toIntOrNull()?.takeIf { it > 0 }?.let { (it + 500) / 1000 }
     }
 
     override suspend fun measureSpeed(): Float? = io {

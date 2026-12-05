@@ -766,7 +766,14 @@ class PlexEngine(private val context: Context) {
     internal fun discover(path: String, method: String = "GET"): JSONObject? {
         val t = token ?: return null
         val c = open("https://discover.provider.plex.tv$path", t, 12_000).apply { requestMethod = method }
-        return if (method == "GET") JSONObject(read(c)) else { try { c.responseCode } finally { c.disconnect() }; JSONObject() }
+        if (method == "GET") return JSONObject(read(c))
+        // PUT ohne Inhalt: Länge 0 mitschicken und die Antwort wirklich prüfen (vorher galt jeder Fehler als Erfolg)
+        return try {
+            c.doOutput = true; c.setFixedLengthStreamingMode(0); c.outputStream.close()
+            val code = c.responseCode
+            if (code !in 200..299) android.util.Log.w("AmoenusPlex", "discover $method $path → HTTP $code")
+            if (code in 200..299) JSONObject() else null
+        } finally { c.disconnect() }
     }
 
     /** Server sicher bereit (nach Neustart der Box ohne Abgleich). */

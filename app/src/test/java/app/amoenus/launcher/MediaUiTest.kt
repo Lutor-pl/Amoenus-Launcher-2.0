@@ -306,8 +306,20 @@ class MediaUiTest {
         shot("33-video-audio-fenster")
         keys("OK")
         rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
-        keys("R", "R", "R", "R")
+        keys("D", "R", "R", "R", "R", "D", "L")
         shot("34-fernzugriff")
+        keys("BACK", "BACK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("U", "U", "U", "D", "OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("D", "D", "D", "D", "D", "U", "U", "U", "U", "U", "U", "D")
+        shot("35-server-im-fenster")
+        keys("BACK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("U", "U", "U", "OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("D", "D", "D", "D", "U", "U", "U", "U", "U")
+        shot("36-profilwechsel-im-fenster")
     }
 
     @Test fun search() {

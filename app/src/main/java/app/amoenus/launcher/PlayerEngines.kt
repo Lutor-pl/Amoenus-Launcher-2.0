@@ -192,8 +192,20 @@ object PlayerSettings {
     fun setNetUp(c: Context, v: Int) = sp(c).edit().putInt("net_up", v).apply()
     fun netMeasured(c: Context) = sp(c).getFloat("net_measured", 0f)
     fun setNetMeasured(c: Context, v: Float) = sp(c).edit().putFloat("net_measured", v).apply()
-    /** Unterwegs nutzbar (kbit/s): 80 % der langsameren Leitung, 0 = unbekannt. */
-    fun remoteUsableKbps(c: Context): Int = listOf(netDown(c), netUp(c)).filter { it > 0 }.minOrNull()?.let { it * 800 } ?: 0
+    /** Herkunft des Upload-Werts: "server" (aus den Plex-Einstellungen), "hand" oder null. */
+    fun netUpSource(c: Context): String? = sp(c).getString("net_up_src", null)
+    fun setNetUpSource(c: Context, v: String?) = sp(c).edit().putString("net_up_src", v).apply()
+    /** Unterwegs gemessen (Server → dieser Fernseher, Mbit/s), 0 = noch nie unterwegs gemessen. */
+    fun netRemoteMeasured(c: Context) = sp(c).getFloat("net_remote_measured", 0f)
+    fun setNetRemoteMeasured(c: Context, v: Float) = sp(c).edit().putFloat("net_remote_measured", v).apply()
+    fun netRemoteMeasuredAt(c: Context) = sp(c).getLong("net_remote_measured_at", 0L)
+    fun setNetRemoteMeasuredAt(c: Context, v: Long) = sp(c).edit().putLong("net_remote_measured_at", v).apply()
+    /**
+     * Unterwegs nutzbar (kbit/s): 80 % des kleinsten bekannten Werts. Die Messung unterwegs zählt immer
+     * (sie umfasst den ganzen Weg); Download und Upload nur, wenn sie noch kleiner sind. 0 = unbekannt.
+     */
+    fun remoteUsableKbps(c: Context): Int =
+        listOf(netDown(c).toFloat(), netUp(c).toFloat(), netRemoteMeasured(c)).filter { it > 0f }.minOrNull()?.let { (it * 800).toInt() } ?: 0
     /** Nie umwandeln – auch kein Vorschlag bei Stocken. */
     fun forceDirectPlay(@Suppress("UNUSED_PARAMETER") c: Context) = false  // bei Stocken nur ein Vorschlag
     fun setForceDirectPlay(c: Context, v: Boolean) = sp(c).edit().putBoolean("force_direct", v).apply()

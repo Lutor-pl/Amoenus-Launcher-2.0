@@ -118,12 +118,14 @@ private fun SetSection(text: String) {
 
 /** Rahmen einer Einstellungsseite: Glasfenster links, Titel, Liste. Der erste Eintrag bekommt den Fokus. */
 @Composable
-private fun SetPage(title: String, subtitle: String? = null, content: androidx.compose.foundation.lazy.LazyListScope.(first: FocusRequester) -> Unit) {
+private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = null, content: androidx.compose.foundation.lazy.LazyListScope.(first: FocusRequester) -> Unit) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(120); runCatching { first.requestFocus() } }
+    // Auch nach dem Laden (Lade-Kreis → Liste) den Fokus neu setzen, sonst geht er verloren
+    LaunchedEffect(focusKey) { delay(120); runCatching { first.requestFocus() } }
     if (LocalEmbeddedPage.current) {
         // Im Seitenfenster: ohne eigenes Glas, mit Pfeil für „Zurück“
-        Column(Modifier.fillMaxSize()) {
+        // ▲ ▼ bleiben im Fenster; nur ▶ führt hinaus
+        Column(Modifier.fillMaxSize().trapFocusExceptRight()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
@@ -208,10 +210,10 @@ private fun UsersPage(env: MediaEnv) {
             if (e == null) { pinFor = null; env.reset() } else error = e
         }
     }
-    SetPage(tr("Profil wechseln"), tr("Benutzer von Plex Home")) { first ->
+    SetPage(tr("Profil wechseln"), tr("Benutzer von Plex Home"), focusKey = users != null) { first ->
         val list = users
         when {
-            list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first), 30.dp) }
+            list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first).focusable(), 30.dp) }
             list.isEmpty() -> item {
                 Text(tr("Dieses Plex-Konto hat kein Plex Home – es gibt nur einen Benutzer."), color = MediaUi.Soft, fontSize = 13.sp,
                     modifier = Modifier.padding(8.dp).focusRequester(first).clickable { })
@@ -251,10 +253,10 @@ private fun ServersPage(env: MediaEnv) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { servers = env.source.servers().orEmpty().also { env.cache["servers"] = it } }
-    SetPage(tr("Server"), tr("Server deines Plex-Kontos")) { first ->
+    SetPage(tr("Server"), tr("Server deines Plex-Kontos"), focusKey = servers != null) { first ->
         val list = servers
         when {
-            list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first), 30.dp) }
+            list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first).focusable(), 30.dp) }
             list.isEmpty() -> item { Text(tr("Keine Server gefunden."), color = MediaUi.Soft, fontSize = 13.sp, modifier = Modifier.padding(8.dp).focusRequester(first).clickable { }) }
             else -> list.forEachIndexed { i, sv ->
                 item {
@@ -293,16 +295,23 @@ private fun VideoAudioPage(env: MediaEnv) {
     }
 }
 
-/** Fernzugriff: Download am Fernseher, Upload am Server (◀ ▶), Messen – daraus rechnet der Player unterwegs. */
+/** Fernzugriff: Messen (zählt), Download von Hand, Upload vom Plex-Server – beides von Hand korrigierbar. */
 @Composable
 private fun RemotePage(env: MediaEnv) {
     val ctx = LocalContext.current
     var down by remember { mutableIntStateOf(PlayerSettings.netDown(ctx)) }
     var up by remember { mutableIntStateOf(PlayerSettings.netUp(ctx)) }
-    var measured by remember { mutableFloatStateOf(PlayerSettings.netMeasured(ctx)) }
+    var upSrc by remember { mutableStateOf(PlayerSettings.netUpSource(ctx)) }
+    var remoteMeasured by remember { mutableFloatStateOf(PlayerSettings.netRemoteMeasured(ctx)) }
+    var lastHome by remember { mutableFloatStateOf(0f) }
     var measuring by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // Upload vom Plex-Server vorbelegen, solange er nicht von Hand gesetzt wurde
+    LaunchedEffect(Unit) {
+        if (upSrc == "hand") return@LaunchedEffect
+        env.source.serverUploadMbit()?.let { v -> up = v; upSrc = "server"; PlayerSettings.setNetUp(ctx, v); PlayerSettings.setNetUpSource(ctx, "server") }
+    }
     val steps = PlayerSettings.NET_STEPS
     fun stepOf(v: Int, dir: Int): Int {
         val i = steps.indexOfFirst { it >= v }.let { if (it < 0) steps.lastIndex else it }
@@ -318,16 +327,6 @@ private fun RemotePage(env: MediaEnv) {
         }
     }
     SetPage(tr("Fernzugriff"), tr("Für Filme, wenn der Fernseher nicht im Heimnetz des Servers ist")) { first ->
-        item { SetSection(tr("Hier am Fernseher")) }
-        item {
-            SetRow(tr("Download"), {}, Modifier.focusRequester(first).then(adjust({ down }) { down = it; PlayerSettings.setNetDown(ctx, it) }),
-                subtitle = tr("◀ ▶ ändern"), icon = Icons.Outlined.Download, value = "◀  " + mbit(down) + "  ▶")
-        }
-        item { SetSection(tr("Am Server (zu Hause)")) }
-        item {
-            SetRow(tr("Upload"), {}, adjust({ up }) { up = it; PlayerSettings.setNetUp(ctx, it) },
-                subtitle = tr("Begrenzt, wie schnell der Server nach außen senden kann"), icon = Icons.Outlined.Upload, value = "◀  " + mbit(up) + "  ▶")
-        }
         item {
             SetRow(tr("Jetzt messen"), {
                 if (measuring) return@SetRow
@@ -335,26 +334,49 @@ private fun RemotePage(env: MediaEnv) {
                 scope.launch {
                     val r = env.source.measureSpeed()
                     measuring = false
-                    // Gemessener Wert wird gleich als Download übernommen (mit ◀ ▶ weiter änderbar)
-                    if (r == null) failed = true else {
-                        measured = r; PlayerSettings.setNetMeasured(ctx, r)
-                        // Im Heimnetz misst das nur das lokale Netz – dann nicht als Internet-Download übernehmen
-                        if (!env.source.serverLabel().second) { down = r.toInt().coerceAtLeast(1); PlayerSettings.setNetDown(ctx, down) }
+                    when {
+                        r == null -> failed = true
+                        // Im Heimnetz misst das nur das lokale Netz – zählt nicht für unterwegs
+                        env.source.serverLabel().second -> lastHome = r
+                        else -> {
+                            remoteMeasured = r; PlayerSettings.setNetRemoteMeasured(ctx, r)
+                            PlayerSettings.setNetRemoteMeasuredAt(ctx, System.currentTimeMillis())
+                        }
                     }
                 }
-            }, subtitle = when {
+            }, Modifier.focusRequester(first), subtitle = when {
                 measuring -> tr("Messe die Verbindung zum Server …")
                 failed -> tr("Messen hat nicht geklappt")
-                measured > 0f && env.source.serverLabel().second -> tr("Gemessen: %d Mbit/s im Heimnetz – für unterwegs bitte unterwegs messen oder von Hand eintragen").format(measured.toInt())
-                measured > 0f -> tr("Gemessen: %d Mbit/s · als Download übernommen").format(measured.toInt())
-                else -> tr("Testet die Verbindung zum Server")
+                lastHome > 0f -> tr("Gemessen: %d Mbit/s im Heimnetz – zählt nicht, bitte unterwegs messen").format(lastHome.toInt())
+                remoteMeasured > 0f -> tr("Unterwegs gemessen: %d Mbit/s · zählt für den Player").format(remoteMeasured.toInt())
+                else -> tr("Misst unterwegs, wie schnell der Server bei diesem Fernseher ankommt")
             }, icon = Icons.Outlined.Speed)
         }
+        item { SetSection(tr("Hier am Fernseher")) }
         item {
-            val usable = listOf(down, up).filter { it > 0 }.minOrNull()?.let { it * 8 / 10 } ?: 0
+            SetRow(tr("Download"), {}, adjust({ down }) { down = it; PlayerSettings.setNetDown(ctx, it) },
+                subtitle = tr("Von Hand: die Leitung am Fernseher · ◀ ▶"), icon = Icons.Outlined.Download, value = "◀  " + mbit(down) + "  ▶")
+        }
+        item { SetSection(tr("Am Server (zu Hause)")) }
+        item {
+            SetRow(tr("Upload"), {}, adjust({ up }) { up = it; upSrc = "hand"; PlayerSettings.setNetUp(ctx, it); PlayerSettings.setNetUpSource(ctx, "hand") },
+                subtitle = when (upSrc) {
+                    "server" -> tr("Vom Plex-Server übernommen · ◀ ▶ ändert")
+                    "hand" -> tr("Von Hand eingetragen · ◀ ▶")
+                    else -> tr("Im Plex-Server nicht eingetragen · ◀ ▶ von Hand")
+                }, icon = Icons.Outlined.Upload, value = "◀  " + mbit(up) + "  ▶")
+        }
+        item {
+            val vals = listOf(down.toFloat(), up.toFloat(), remoteMeasured).filter { it > 0f }
+            val usable = vals.minOrNull()?.let { (it * 0.8f).toInt() } ?: 0
+            val basis = when {
+                remoteMeasured > 0f && vals.minOrNull() == remoteMeasured -> tr("Grundlage: Messung unterwegs (%d Mbit/s).").format(remoteMeasured.toInt())
+                remoteMeasured > 0f -> tr("Grundlage: eingetragener Wert, kleiner als die Messung unterwegs.")
+                else -> tr("Grundlage: eingetragene Werte – noch keine Messung unterwegs.")
+            }
             Text(
                 if (usable == 0) tr("Noch keine Werte: Unterwegs startet jeder Film im Original, bei Stocken kommt ein Vorschlag.")
-                else tr("Unterwegs nutzbar: ca. %d Mbit/s. Filme bis dahin laufen im Original. Ist ein Film größer, schlägt der Player vor dem Start eine passende Qualität vor.").format(usable),
+                else tr("Unterwegs nutzbar: ca. %d Mbit/s. Filme bis dahin laufen im Original. Ist ein Film größer, schlägt der Player vor dem Start eine passende Qualität vor.").format(usable) + "\n" + basis,
                 color = Color.White, fontSize = 12.sp, lineHeight = 17.sp,
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(MediaUi.Orange.copy(alpha = 0.14f)).border(1.dp, MediaUi.Orange.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
@@ -463,7 +485,8 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
         }
     }
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
+    // Fokus nach jedem Laden neu setzen (Lade-Kreis → Liste), damit er nicht verloren geht
+    LaunchedEffect(loaded, sessions.isNullOrEmpty()) { delay(150); runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize().padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp)) {
         Column(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
             .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(18.dp)) {

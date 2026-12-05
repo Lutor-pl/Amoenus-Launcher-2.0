@@ -157,6 +157,16 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
             stack.clear(); stack.add(MediaRoute.Home)
         })
 
+    fun goBack() {
+        when {
+            menuOpen -> { menuOpen = false; runCatching { contentFocus.requestFocus() } }
+            stack.size > 1 -> stack.removeAt(stack.lastIndex)
+            else -> actions.close()
+        }
+    }
+    // Zurück auch dann, wenn gerade nichts den Fokus hat (z. B. leere Watchlist) – sonst schlösse Android die Mediatheken
+    androidx.activity.compose.BackHandler { goBack() }
+
     CompositionLocalProvider(LocalMedia provides env) {
         Box(
             Modifier.fillMaxSize()
@@ -167,13 +177,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                 // Zurück erst hier behandeln, wenn kein Fenster (Dialog) davor es schon genommen hat
                 .onKeyEvent { e ->
                     if (e.key != Key.Back) return@onKeyEvent false
-                    if (e.type == KeyEventType.KeyUp) {
-                        when {
-                            menuOpen -> { menuOpen = false; runCatching { contentFocus.requestFocus() } }
-                            stack.size > 1 -> stack.removeAt(stack.lastIndex)
-                            else -> actions.close()
-                        }
-                    }
+                    if (e.type == KeyEventType.KeyUp) goBack()
                     true
                 }
         ) {
@@ -721,6 +725,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
     val env = LocalMedia.current
     val mem = env.memory("det:${start.ratingKey}")
     val scope = rememberCoroutineScope()
+    val ctxW = androidx.compose.ui.platform.LocalContext.current
     var main by remember { mutableStateOf(start) }
     var seasons by remember { mutableStateOf<List<PlexMediaItem>>(emptyList()) }
     var season by remember { mutableStateOf<PlexMediaItem?>(null) }
@@ -838,7 +843,9 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                     if (main.guid != null) GlassChip(tr("Watchlist"), {
                         val on = onWatchlist != true
                         scope.launch {
-                            if (env.source.setWatchlist(main, on)) {
+                            if (!env.source.setWatchlist(main, on)) {
+                                android.widget.Toast.makeText(ctxW, tr("Watchlist: Plex hat die Änderung nicht angenommen."), android.widget.Toast.LENGTH_LONG).show()
+                            } else {
                                 onWatchlist = on
                                 @Suppress("UNCHECKED_CAST")
                                 val set = (env.cache["watchlist.guids"] as Set<String>?).orEmpty()
@@ -1045,8 +1052,7 @@ private fun WatchlistPage() {
         when {
             failed -> Text(tr("Die Watchlist konnte nicht geladen werden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp))
             d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
-            d.first.isEmpty() -> Text(tr("Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen."),
-                color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp, end = 36.dp))
+            d.first.isEmpty() -> EmptyNote(tr("Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen."))
             else -> LazyVerticalGrid(
                 GridCells.Fixed(7), contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 30.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1058,6 +1064,14 @@ private fun WatchlistPage() {
             }
         }
     }
+}
+
+/** Hinweis auf leerer Seite – fokussierbar, damit ◀ (Menü) und Zurück funktionieren. */
+@Composable
+private fun EmptyNote(text: String) {
+    val f = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { f.requestFocus() } }
+    Text(text, color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp, end = 36.dp).focusRequester(f).focusable())
 }
 
 // ================================================================================== Verlauf
@@ -1087,7 +1101,7 @@ private fun HistoryPage() {
         when {
             failed -> Text(tr("Der Verlauf konnte nicht geladen werden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp))
             d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
-            d.isEmpty() -> Text(tr("Noch nichts geschaut."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp))
+            d.isEmpty() -> EmptyNote(tr("Noch nichts geschaut."))
             else -> {
                 val groups = d.withIndex().groupBy { dayLabel(it.value.viewedAt) }
                 LazyVerticalGrid(
