@@ -629,7 +629,7 @@ private fun SectionPage(section: PlexSection) {
     val genre = genreKey?.let { PlexGenre(it, genreTitle) }
     val tabFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 22.dp, bottom = 0.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(section.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Row(Modifier.focusProperties { enter = { tabFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTab.entries.forEach { t ->
@@ -680,14 +680,14 @@ private fun RecommendedTab(section: PlexSection) {
     LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/info") } }
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    PinnedRows(listState) { LazyColumn(state = listState, contentPadding = PaddingValues(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    PinnedRows(listState) { LazyColumn(state = listState, contentPadding = PaddingValues(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Erste Seite: Empfehlung und die erste Reihe darunter als ein Block, der genau den Platz füllt –
         // nichts abgeschnitten, von der nächsten Reihe ist nichts zu sehen. Weitere Reihen rasten wie gewohnt ein.
         val rows = listOf(Triple("prog", tr("Fortsetzen"), prog.orEmpty()) to true, Triple("recent", tr("Zuletzt hinzugefügt"), recent.orEmpty()) to false)
             .filter { it.first.third.isNotEmpty() }
         val firstRow = if (rec != null) rows.firstOrNull() else null
         if (rec != null) item(key = "top") {
-            Column(Modifier.fillParentMaxHeight().pinRow(0), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillParentMaxHeight().pinRow(0), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 RecommendationCard(shown ?: rec!!, mem, isRecommendation = shown == null || shown == rec)
                 firstRow?.let { (r, landscape) ->
                     ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true) { env.openItem(it) }
@@ -708,27 +708,36 @@ private fun RecommendedTab(section: PlexSection) {
 @Composable
 private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory, isRecommendation: Boolean = true) {
     val env = LocalMedia.current
-    Box(Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(176.dp).smokeGlass(RoundedCornerShape(20.dp))) {
-        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
-            AnimatedContent(item.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "prev") { p ->
-                PlexImage(env.images, p, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+    val shape = RoundedCornerShape(20.dp)
+    // Das ganze Fenster ist eine Kachel: OK öffnet den gezeigten Film bzw. die Serie. Gleiche Karte wie die
+    // Favoritenleiste (leichtes Vergrößern, Glühen), keine Knöpfe – dafür mehr Platz für die Beschreibung.
+    androidx.tv.material3.Card(
+        onClick = { env.openItem(item) },
+        modifier = Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(176.dp).remembered(mem, "rec/info"),
+        shape = androidx.tv.material3.CardDefaults.shape(shape),
+        // Dunkler Grund, damit das Glühen nur am Rand leuchtet und nicht durch das Rauchglas scheint
+        colors = androidx.tv.material3.CardDefaults.colors(containerColor = MediaUi.Bg, focusedContainerColor = MediaUi.Bg,
+            pressedContainerColor = MediaUi.Bg),
+        scale = androidx.tv.material3.CardDefaults.scale(focusedScale = 1.02f),
+        border = androidx.tv.material3.CardDefaults.border(focusedBorder = androidx.tv.material3.Border.None),
+        glow = androidx.tv.material3.CardDefaults.glow(focusedGlow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp)),
+    ) {
+        Box(Modifier.fillMaxSize().smokeGlass(shape)) {
+            Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
+                AnimatedContent(item.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "prev") { p ->
+                    PlexImage(env.images, p, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+                }
             }
-        }
-        Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.55f).fillMaxHeight()) {
-            Kicker(if (isRecommendation) tr("Empfehlung") else if (item.isShow) heroKicker(item) else if (item.isEpisode) (item.grandparentTitle ?: tr("Serie")) else tr("Film"))
-            Spacer(Modifier.height(4.dp))
-            Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            MetaLine(item)
-            item.summary?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
-            }
-            Spacer(Modifier.weight(1f))
-            // „Ansehen“ gibt es nicht mehr – OK auf einer Kachel öffnet den Titel. „Details“ nur für die Empfehlung,
-            // denn sie ist keine Kachel der Reihe; bei der Vorschau einer Kachel bleibt das Fenster ohne Knöpfe.
-            if (isRecommendation) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassChip(tr("Details"), { env.openItem(item) }, icon = Icons.Outlined.Info, modifier = Modifier.remembered(mem, "rec/info"))
+            Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.58f).fillMaxHeight()) {
+                Kicker(if (isRecommendation) tr("Empfehlung") else if (item.isShow) heroKicker(item) else if (item.isEpisode) (item.grandparentTitle ?: tr("Serie")) else tr("Film"))
+                Spacer(Modifier.height(4.dp))
+                Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                MetaLine(item)
+                item.summary?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+                }
             }
         }
     }
