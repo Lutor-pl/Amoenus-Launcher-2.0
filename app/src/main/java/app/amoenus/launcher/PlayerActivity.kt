@@ -103,9 +103,10 @@ class PlayerActivity : ComponentActivity() {
         I18n.init(this)
         plex = PlexEngine(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemBars()
         val key = intent.getStringExtra(EXTRA_KEY) ?: return finish()
         setContent { PlayerScreen(key) }
+        // Erst nach setContent: vorher gibt es noch kein Fenster-Layout
+        runCatching { hideSystemBars() }
     }
 
     @Suppress("DEPRECATION")
