@@ -376,12 +376,12 @@ private fun ServerError(onRetry: () -> Unit) {
 
 // ================================================================================== Bausteine
 
-/** Großes Bild oben rechts wie auf der Detailseite (80 % Höhe, links und unten weich auslaufend). */
+/** Großes Bild oben rechts wie auf der Detailseite (64 % Höhe – 20 % kleiner als auf der Detailseite, links und unten weich auslaufend). */
 @Composable
 private fun HeroArt(item: PlexMediaItem?, modifier: Modifier = Modifier) {
     val env = LocalMedia.current
     Box(modifier.fillMaxSize()) {
-        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight(0.80f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight(0.64f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
             .featherSides(left = 0.32f, bottom = 0.32f)) {
             AnimatedContent(item?.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "heroArt") { p ->
                 if (p != null) PlexImage(env.images, p, 960, 540, Modifier.fillMaxSize(), placeholder = Color.Transparent)
@@ -578,6 +578,15 @@ private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String?, sub: S
     }
 }
 
+/**
+ * Weiterschauen/Fortsetzen: spielt sofort an der gemerkten Stelle weiter. Darunter liegt schon die Detailseite –
+ * nach Stopp oder Zurück im Player landet man dort.
+ */
+private fun MediaEnv.resume(item: PlexMediaItem) {
+    openItem(item)
+    item.ratingKey?.let { actions.play(it, -1) }
+}
+
 /** OK auf einem Titel: Filme/Serien → Detailseite, Folgen → Detailseite der Serie bei dieser Folge. */
 private fun MediaEnv.openItem(item: PlexMediaItem) {
     if (item.isEpisode) {
@@ -689,7 +698,7 @@ private fun HomePage(sections: List<PlexSection>) {
                 Column(Modifier.fillParentMaxHeight().pinRow(0)) {
                     Spacer(Modifier.weight(1f))
                     RowProgress(focusedItem)
-                    ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, compact = true, bare = true) { env.openItem(it) }
+                    ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, compact = true, bare = true) { env.resume(it) }
                 }
             }
             sections.forEachIndexed { si, s ->
@@ -793,7 +802,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
     LaunchedEffect(prog, recent) { onHasFirstRow(!prog.isNullOrEmpty() || !recent.isNullOrEmpty()) }
     val rowFocus = Modifier.onFocusChanged { if (it.hasFocus) inRows = true }
     // „Fortsetzen“ spielt sofort an der gemerkten Stelle weiter, alles andere öffnet die Detailseite
-    val open = { row: String, it: PlexMediaItem -> if (row == "prog" && it.ratingKey != null) env.actions.play(it.ratingKey!!, -1) else env.openItem(it) }
+    val open = { row: String, it: PlexMediaItem -> if (row == "prog") env.resume(it) else env.openItem(it) }
     Box(Modifier.fillMaxSize()) {
         HeroArt(if (inRows) shown else null, Modifier.graphicsLayer { alpha = heroAlpha })
         if (inRows) shown?.let { HeroInfo(it, Modifier.graphicsLayer { alpha = heroAlpha }) }

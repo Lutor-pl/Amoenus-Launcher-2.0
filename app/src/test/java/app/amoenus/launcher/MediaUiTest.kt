@@ -172,7 +172,7 @@ class MediaUiTest {
         println("WINDOWFOCUS: " + rule.activity.window.decorView.hasWindowFocus())
         keys("OK")
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
-        assertTrue("OK auf Weiterschauen soll nicht sofort abspielen: $played", played.isEmpty())
+        assertTrue("OK auf Weiterschauen soll sofort weiterspielen: $played", played.any { it.second == -1L })
         assertTrue("Detailseite mit Fortsetzen fehlt", rule.onAllNodes(androidx.compose.ui.test.hasText("Fortsetzen")).fetchSemanticsNodes().isNotEmpty())
     }
 
