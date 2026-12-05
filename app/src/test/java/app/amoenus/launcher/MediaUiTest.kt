@@ -355,8 +355,13 @@ class MediaUiTest {
     }
 
     @Test fun watchlistPage() {
-        start(MediaRoute.Watchlist)
+        val src = FakeSource().apply { wl += listOf("plex://movie/m0", "plex://movie/m4", "plex://movie/m5", "plex://movie/m7") }
+        start(MediaRoute.Watchlist, src)
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
         shot("17-watchlist")
+        keys("R", "R")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("17b-watchlist-gewischt")
     }
 
     @Test fun accountAndSettings() {
