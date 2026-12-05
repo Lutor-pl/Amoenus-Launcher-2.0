@@ -30,7 +30,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /** Testdaten mit erfundenen Titeln – prüft die Mediatheken-Oberfläche ohne Plex-Server. */
-class FakeSource : MediaSource {
+class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
     var calls = mutableListOf<String>()
     private fun item(k: String, type: String, title: String, extra: (PlexMediaItem) -> PlexMediaItem = { it }) = extra(PlexMediaItem(
         key = "/library/metadata/$k", ratingKey = k, type = type, title = title,
@@ -52,7 +52,7 @@ class FakeSource : MediaSource {
         PlexSection("3", "Filme HD", "movie"), PlexSection("4", "Filme UHD", "movie"))
     override suspend fun continueWatching() = listOf(episode(2, 4), movies[1].copy(viewOffset = 50 * 60000L), episode(1, 6).copy(grandparentTitle = "Kaltes Ufer", viewOffset = 10 * 60000L))
     override suspend fun recentlyAdded(section: PlexSection, count: Int) = if (section.isShows) shows else movies.shuffled(java.util.Random(section.key.hashCode().toLong()))
-    override suspend fun inProgress(section: PlexSection) = if (section.isShows) listOf(episode(2, 4)) else listOf(movies[1].copy(viewOffset = 50 * 60000L))
+    override suspend fun inProgress(section: PlexSection) = if (section.isShows) listOf(episode(2, 4)) else if (movieProgress) listOf(movies[1].copy(viewOffset = 50 * 60000L)) else emptyList()
     override suspend fun recommendation(section: PlexSection) = (if (section.isShows) shows[1] else movies[2]).copy(openEpisodeRatingKey = "e1_1")
     override suspend fun page(section: PlexSection, start: Int, size: Int, sort: String, unwatched: Boolean, genre: String?): Pair<List<PlexMediaItem>, Int> {
         calls += "page $start $sort $unwatched $genre"
@@ -180,6 +180,18 @@ class MediaUiTest {
         val src = FakeSource()
         start(MediaRoute.Section(PlexSection("1", "Serien", "show")), src)
         shot("04-serien-empfehlungen")
+    }
+
+    @Test fun moviesRecommended() {
+        start(MediaRoute.Section(PlexSection("2", "Filme DVD", "movie")), FakeSource(movieProgress = false))
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        shot("40-filme-dvd-empfehlungen")
+        keys("D")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("41-filme-dvd-reihe")
+        keys("D")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("42-filme-dvd-reihe2")
     }
 
     @Test fun sectionLibraryAndCategories() {

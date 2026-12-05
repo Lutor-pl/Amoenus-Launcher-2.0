@@ -546,12 +546,12 @@ private fun Modifier.pinRow(index: Int): Modifier {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory, rowKey: String, landscape: Boolean, onFocusItem: (PlexMediaItem) -> Unit,
-                    modifier: Modifier = Modifier, onClick: (PlexMediaItem) -> Unit) {
+                    modifier: Modifier = Modifier, compact: Boolean = false, onClick: (PlexMediaItem) -> Unit) {
     if (items.isEmpty()) return
     Column(modifier) {
         RowTitle(title)
         CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (LocalRowSpec.current ?: androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current)) {
-        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 26.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = if (compact) 12.dp else 26.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             items(items, key = { it.ratingKey ?: it.key }) { it ->
                 val k = "$rowKey/${it.ratingKey}"
                 if (landscape) LandscapeCard(it, 232.dp, it.displayTitle, it.episodeLine ?: it.remainingMinutes?.let { r -> tr("noch %s").format(formatMinutes(r)) },
@@ -671,19 +671,26 @@ private fun RecommendedTab(section: PlexSection) {
     LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/play") } }
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val base = if (rec != null) 1 else 0
-    PinnedRows(listState) { LazyColumn(state = listState, contentPadding = PaddingValues(top = 6.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        rec?.let { r ->
-            item(key = "rec") {
-                // Empfehlung immer ganz zeigen: Wird sie gewählt, rollt die Liste an den Anfang
-                Box(Modifier.pinRow(0)) { RecommendationCard(r, mem) }
+    PinnedRows(listState) { LazyColumn(state = listState, contentPadding = PaddingValues(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Erste Seite: Empfehlung und die erste Reihe darunter als ein Block, der genau den Platz füllt –
+        // nichts abgeschnitten, von der nächsten Reihe ist nichts zu sehen. Weitere Reihen rasten wie gewohnt ein.
+        val rows = listOf(Triple("prog", tr("Fortsetzen"), prog.orEmpty()) to true, Triple("recent", tr("Zuletzt hinzugefügt"), recent.orEmpty()) to false)
+            .filter { it.first.third.isNotEmpty() }
+        val firstRow = if (rec != null) rows.firstOrNull() else null
+        if (rec != null) item(key = "top") {
+            Column(Modifier.fillParentMaxHeight().pinRow(0), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RecommendationCard(rec!!, mem)
+                firstRow?.let { (r, landscape) ->
+                    ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { env.setBackdrop(it.backdropImage) }, compact = true) { env.openItem(it) }
+                }
             }
         }
-        item(key = "prog") {
-            ItemRow(tr("Fortsetzen"), prog.orEmpty(), mem, "prog", landscape = true, onFocusItem = { env.setBackdrop(it.backdropImage) }, modifier = Modifier.fillParentMaxHeight().pinRow(base)) { env.openItem(it) }
-        }
-        item(key = "recent") {
-            ItemRow(tr("Zuletzt hinzugefügt"), recent.orEmpty(), mem, "recent", landscape = false, onFocusItem = { env.setBackdrop(it.backdropImage) }, modifier = Modifier.fillParentMaxHeight().pinRow(base + 1)) { env.openItem(it) }
+        rows.filter { it != firstRow }.forEachIndexed { i, (r, landscape) ->
+            val index = (if (rec != null) 1 else 0) + i
+            item(key = r.first) {
+                ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { env.setBackdrop(it.backdropImage) },
+                    modifier = Modifier.fillParentMaxHeight().pinRow(index)) { env.openItem(it) }
+            }
         }
     } }
 }
@@ -692,11 +699,11 @@ private fun RecommendedTab(section: PlexSection) {
 @Composable
 private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory) {
     val env = LocalMedia.current
-    Box(Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(230.dp).smokeGlass(RoundedCornerShape(20.dp))) {
+    Box(Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(176.dp).smokeGlass(RoundedCornerShape(20.dp))) {
         Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
             PlexImage(env.images, item.backdropImage, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
         }
-        Column(Modifier.padding(start = 24.dp, top = 20.dp, bottom = 18.dp).fillMaxWidth(0.55f).fillMaxHeight()) {
+        Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.55f).fillMaxHeight()) {
             Kicker(tr("Empfehlung"))
             Spacer(Modifier.height(4.dp))
             Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -704,7 +711,7 @@ private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory) {
             MetaLine(item)
             item.summary?.let {
                 Spacer(Modifier.height(6.dp))
-                Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+                Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
             }
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
