@@ -793,9 +793,7 @@ class PlayerActivity : ComponentActivity() {
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 LaunchedEffect(focused) { if (focused) onActivity() }
-                Box(Modifier.width(104.dp).aspectRatio(2f).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)
-                    .focusFrame(focused).clip(RoundedCornerShape(8.dp))
-                    .clickable(interactionSource = interaction, indication = null) { onPick(ch) }) {
+                DockTile({ onPick(ch) }, interaction, Modifier.width(104.dp).aspectRatio(2f).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)) {
                     PlexImage(images, ch.thumb, 240, 120, Modifier.fillMaxSize())
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))

@@ -34,7 +34,7 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
     var calls = mutableListOf<String>()
     private fun item(k: String, type: String, title: String, extra: (PlexMediaItem) -> PlexMediaItem = { it }) = extra(PlexMediaItem(
         key = "/library/metadata/$k", ratingKey = k, type = type, title = title,
-        summary = "Eine erfundene Beschreibung für die Vorschau, damit man sieht, wie zwei Zeilen Text im Glas wirken.",
+        summary = "Eine erfundene Beschreibung für die Vorschau. Ein Kommissar kehrt in seine Heimatstadt an der Küste zurück, wo ein alter Fall wieder aufbricht. Zwischen Nebel, Fähren und verschwiegenen Nachbarn sucht er nach der Wahrheit – und stößt dabei auf Geheimnisse seiner eigenen Familie, die besser begraben geblieben wären. Ein ruhiger, dichter Krimi über Schuld und Heimat.",
         year = "2024", contentRating = "de/16", rating = 8.1, genres = listOf("Krimi", "Drama"), duration = 47 * 60000L,
         viewOffset = null, addedAt = 0, thumb = "/t/$k", art = "/a/$k", grandparentTitle = null, grandparentArt = null,
         grandparentThumb = null, index = null, parentIndex = null, slug = null, grandparentSlug = null))

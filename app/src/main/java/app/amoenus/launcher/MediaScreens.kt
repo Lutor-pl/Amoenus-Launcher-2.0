@@ -448,6 +448,54 @@ internal fun DockTile(onClick: () -> Unit, interaction: MutableInteractionSource
     ) { Box(Modifier.fillMaxSize(), content = content) }
 }
 
+/** Raster, das nicht selbst mitscrollt – die gewählte Zeile rastet über [pinGridLine] oben ein. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun StillGrid(content: @Composable () -> Unit) {
+    val spec = remember {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+        }
+    }
+    CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) { content() }
+}
+
+/** Gewählte Kachel für das Vorschau-Fenster – wechselt erst nach einer halben Sekunde Verweilen. */
+@Composable
+private fun rememberHover(): Pair<PlexMediaItem?, (PlexMediaItem) -> Unit> {
+    var hovered by remember { mutableStateOf<PlexMediaItem?>(null) }
+    var shown by remember { mutableStateOf<PlexMediaItem?>(null) }
+    LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; delay(500); shown = h }
+    return shown to { it: PlexMediaItem -> hovered = it }
+}
+
+/** Vorschau-Fenster über Rastern (Mediathek, Watchlist, Verlauf): Bild, Titel, Angaben, Beschreibung. */
+@Composable
+private fun HoverPreview(item: PlexMediaItem?, modifier: Modifier = Modifier) {
+    val env = LocalMedia.current
+    LaunchedEffect(item) { item?.let { env.setBackdrop(it.backdropImage) } }
+    Box(modifier.padding(horizontal = 36.dp).fillMaxWidth().height(150.dp).smokeGlass(RoundedCornerShape(20.dp))) {
+        if (item == null) return@Box
+        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
+            AnimatedContent(item.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "hp") { p ->
+                PlexImage(env.images, p, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+            }
+        }
+        Column(Modifier.padding(start = 24.dp, top = 14.dp, bottom = 12.dp).fillMaxWidth(0.66f)) {
+            Kicker(if (item.isShow) heroKicker(item) else if (item.isEpisode) (item.grandparentTitle ?: tr("Serie")) else tr("Film"))
+            Spacer(Modifier.height(3.dp))
+            Text(if (item.isEpisode) item.title else item.displayTitle ?: item.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            MetaLine(item)
+            item.summary?.let {
+                Spacer(Modifier.height(5.dp))
+                Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+            }
+        }
+    }
+}
+
 /** Hochformat-Poster mit Titel; Haken bei gesehen, Zahl der ungesehenen Folgen bei Serien. */
 @Composable
 private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
@@ -601,7 +649,7 @@ private fun HomePage(sections: List<PlexSection>) {
         Hero(focusedItem, Modifier.fillMaxHeight(0.36f))
         if (cont == null) Box(Modifier.fillMaxWidth().weight(1f)) { MediaSpinner(Modifier.align(Alignment.Center)) }
         else { val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
-        PinnedRows(homeList) { LazyColumn(Modifier.fillMaxWidth().weight(1f), state = homeList, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        PinnedRows(homeList) { LazyColumn(Modifier.fillMaxWidth().weight(1f), state = homeList, contentPadding = PaddingValues(top = 22.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item(key = "cont") {
                 ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(0)) { env.openItem(it) }
             }
@@ -728,7 +776,7 @@ private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory, isRecommen
                     PlexImage(env.images, p, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
                 }
             }
-            Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.58f).fillMaxHeight()) {
+            Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.66f).fillMaxHeight()) {
                 Kicker(if (isRecommendation) tr("Empfehlung") else if (item.isShow) heroKicker(item) else if (item.isEpisode) (item.grandparentTitle ?: tr("Serie")) else tr("Film"))
                 Spacer(Modifier.height(4.dp))
                 Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -736,7 +784,7 @@ private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory, isRecommen
                 MetaLine(item)
                 item.summary?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+                    Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 6, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
                 }
             }
         }
@@ -1151,8 +1199,11 @@ private fun WatchlistPage() {
         if (d == null) failed = true else { data = d; env.cache["watchlist.items"] = d }
     }
     LaunchedEffect(data) { data?.first?.firstOrNull()?.let { delay(120); mem.restore("w/${it.ratingKey}") } }
+    val (shownW, hoverW) = rememberHover()
+    val wGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val wScope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Watchlist"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             data?.let { (items, missing) ->
                 Text(listOfNotNull(if (items.size == 1) tr("1 Titel") else tr("%d Titel").format(items.size),
@@ -1164,14 +1215,17 @@ private fun WatchlistPage() {
             failed -> EmptyNote(tr("Die Watchlist konnte nicht geladen werden.") + (env.source.watchlistError()?.let { " ($it)" } ?: ""))
             d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
             d.first.isEmpty() -> EmptyNote(tr("Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen."))
-            else -> LazyVerticalGrid(
-                GridCells.Fixed(7), contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 30.dp),
+            else -> Column {
+            HoverPreview(shownW ?: d.first.firstOrNull())
+            StillGrid { LazyVerticalGrid(
+                GridCells.Fixed(7), state = wGrid, contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 18.dp, bottom = 30.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                itemsIndexed(d.first, key = { _, it -> it.ratingKey ?: it.key }) { _, it ->
+                itemsIndexed(d.first, key = { _, it -> it.ratingKey ?: it.key }) { wi, it ->
                     PosterCard(it, Dp.Unspecified, Modifier.fillMaxWidth().remembered(mem, "w/${it.ratingKey}"),
-                        onFocus = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
+                        onFocus = { hoverW(it); wScope.launch { wGrid.animateScrollToItem(wi - wi % 7) } }) { env.openItem(it) }
                 }
+            } }
             }
         }
     }
@@ -1201,6 +1255,7 @@ private fun HistoryPage() {
         if (d == null) failed = true else { data = d; env.cache["history.items"] = d }
     }
     LaunchedEffect(data) { data?.firstOrNull()?.let { delay(120); mem.restore("h/0") } }
+    val (shownH, hoverH) = rememberHover()
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Verlauf"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -1214,9 +1269,10 @@ private fun HistoryPage() {
             d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
             d.isEmpty() -> EmptyNote(tr("Noch nichts geschaut."))
             else -> {
+                HoverPreview(shownH ?: d.firstOrNull()?.item, Modifier.padding(bottom = 6.dp))
                 val groups = d.withIndex().groupBy { dayLabel(it.value.viewedAt) }
                 LazyVerticalGrid(
-                    GridCells.Fixed(5), contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 4.dp, bottom = 30.dp),
+                    GridCells.Fixed(5), contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 18.dp, bottom = 30.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     groups.forEach { (label, entries) ->
@@ -1228,7 +1284,7 @@ private fun HistoryPage() {
                                 val clock = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, I18n.locale).format(java.util.Date(e.viewedAt))
                                 val sub = listOfNotNull(e.item.episodeLine, clock).joinToString(" · ")
                                 LandscapeCard(e.item, Dp.Unspecified, e.item.grandparentTitle ?: e.item.title, sub,
-                                    Modifier.fillMaxWidth().remembered(mem, "h/$i"), onFocus = { env.setBackdrop(e.item.backdropImage) }) { env.openItem(e.item) }
+                                    Modifier.fillMaxWidth().remembered(mem, "h/$i"), onFocus = { hoverH(e.item) }) { env.openItem(e.item) }
                             }
                         }
                     }
