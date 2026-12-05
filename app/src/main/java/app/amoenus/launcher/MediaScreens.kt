@@ -773,6 +773,8 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Bool
     val heroAlpha by androidx.compose.animation.core.animateFloatAsState(if (inRows) 1f else 0f, tween(250), label = "hero")
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val rowFocus = Modifier.onFocusChanged { if (it.hasFocus) inRows = true }
+    // „Fortsetzen“ spielt sofort an der gemerkten Stelle weiter, alles andere öffnet die Detailseite
+    val open = { row: String, it: PlexMediaItem -> if (row == "prog" && it.ratingKey != null) env.actions.play(it.ratingKey!!, -1) else env.openItem(it) }
     Box(Modifier.fillMaxSize()) {
         HeroArt(if (inRows) shown else null, Modifier.graphicsLayer { alpha = heroAlpha })
         if (inRows) shown?.let { HeroInfo(it, Modifier.graphicsLayer { alpha = heroAlpha }) }
@@ -788,7 +790,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Bool
                     }
                     Spacer(Modifier.weight(1f))
                     firstRow?.let { (r, landscape) ->
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, modifier = rowFocus) { env.openItem(it) }
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, modifier = rowFocus) { open(r.first, it) }
                     }
                 }
             }
@@ -798,7 +800,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Bool
                 item(key = r.first) {
                     Column(Modifier.fillParentMaxHeight().pinRow(index).then(rowFocus)) {
                         Spacer(Modifier.weight(1f))
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true) { env.openItem(it) }
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true) { open(r.first, it) }
                     }
                 }
             }

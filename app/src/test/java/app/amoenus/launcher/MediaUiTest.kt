@@ -203,6 +203,16 @@ class MediaUiTest {
         shot("49-filme-uhd-zurueck-empfehlung")
     }
 
+    @Test fun fortsetzenPlaysDirectly() {
+        val src = start(MediaRoute.Section(PlexSection("4", "Filme UHD", "movie")), FakeSource())
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        keys("OK")
+        rule.mainClock.advanceTimeBy(300); rule.waitForIdle()
+        assertTrue("OK auf Fortsetzen soll sofort weiterspielen: $played", played.any { it.second == -1L })
+    }
+
     @Test fun showsHero() {
         start(MediaRoute.Section(PlexSection("1", "Serien", "show")), FakeSource())
         rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
