@@ -708,6 +708,9 @@ private fun SectionPage(section: PlexSection) {
     // Steht die Auswahl in den Empfehlungen auf einer Reihe, zeigt die Seite Bild und Text wie die Detailseite –
     // der Kopf mit den Reitern blendet dann aus und kommt zurück, sobald es wieder nach oben geht
     var heroMode by remember { mutableStateOf(false) }
+    // ▼ von den Reitern springt in den Empfehlungen direkt in die erste Reihe (über die Empfehlungs-Kachel hinweg)
+    val firstRowFocus = remember { FocusRequester() }
+    var hasFirstRow by remember { mutableStateOf(false) }
     val headerAlpha by androidx.compose.animation.core.animateFloatAsState(if (heroMode && tab == SectionTab.Recommended) 0f else 1f, tween(250), label = "head")
     val density = androidx.compose.ui.platform.LocalDensity.current
     var headerH by remember { mutableStateOf(66.dp) }
@@ -720,7 +723,8 @@ private fun SectionPage(section: PlexSection) {
             Row(Modifier.focusProperties { enter = { tabFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTab.entries.forEach { t ->
                     GlassChip(tr(t.label), { tab = t; if (t != SectionTab.Library) genreKey = null }, selected = tab == t,
-                        modifier = if (tab == t) Modifier.focusRequester(tabFocus) else Modifier)
+                        modifier = (if (tab == t) Modifier.focusRequester(tabFocus) else Modifier)
+                            .focusProperties { if (tab == SectionTab.Recommended && hasFirstRow) down = firstRowFocus })
                 }
             }
         }
@@ -731,12 +735,12 @@ private fun SectionPage(section: PlexSection) {
             }
         }
     }
-    if (tab == SectionTab.Recommended) RecommendedTab(section, headerH) { heroMode = it }
+    if (tab == SectionTab.Recommended) RecommendedTab(section, headerH, firstRowFocus, { hasFirstRow = it }) { heroMode = it }
     }
 }
 
 @Composable
-private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Boolean) -> Unit) {
+private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: FocusRequester, onHasFirstRow: (Boolean) -> Unit, onHeroMode: (Boolean) -> Unit) {
     val env = LocalMedia.current
     val mem = env.memory("rec:${section.key}")
     val ck = "rec:${section.key}"
@@ -772,6 +776,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Bool
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
     val heroAlpha by androidx.compose.animation.core.animateFloatAsState(if (inRows) 1f else 0f, tween(250), label = "hero")
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(prog, recent) { onHasFirstRow(!prog.isNullOrEmpty() || !recent.isNullOrEmpty()) }
     val rowFocus = Modifier.onFocusChanged { if (it.hasFocus) inRows = true }
     // „Fortsetzen“ spielt sofort an der gemerkten Stelle weiter, alles andere öffnet die Detailseite
     val open = { row: String, it: PlexMediaItem -> if (row == "prog" && it.ratingKey != null) env.actions.play(it.ratingKey!!, -1) else env.openItem(it) }
@@ -790,7 +795,8 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Bool
                     }
                     Spacer(Modifier.weight(1f))
                     firstRow?.let { (r, landscape) ->
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, modifier = rowFocus) { open(r.first, it) }
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true,
+                            modifier = rowFocus.focusRequester(firstRowFocus).focusGroup()) { open(r.first, it) }
                     }
                 }
             }
@@ -800,7 +806,8 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Bool
                 item(key = r.first) {
                     Column(Modifier.fillParentMaxHeight().pinRow(index).then(rowFocus)) {
                         Spacer(Modifier.weight(1f))
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true) { open(r.first, it) }
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true,
+                            modifier = if (firstRow == null && i == 0) Modifier.focusRequester(firstRowFocus).focusGroup() else Modifier) { open(r.first, it) }
                     }
                 }
             }

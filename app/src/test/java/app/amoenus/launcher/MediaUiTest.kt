@@ -213,6 +213,20 @@ class MediaUiTest {
         assertTrue("OK auf Fortsetzen soll sofort weiterspielen: $played", played.any { it.second == -1L })
     }
 
+    @Test fun tabsDownSkipsRecommendation() {
+        start(MediaRoute.Section(PlexSection("4", "Filme UHD", "movie")), FakeSource())
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("U")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("52-uhd-reiter")
+        keys("D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("53-uhd-reiter-runter")
+        keys("U")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("54-uhd-hoch-zur-empfehlung")
+    }
+
     @Test fun showsHero() {
         start(MediaRoute.Section(PlexSection("1", "Serien", "show")), FakeSource())
         rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
