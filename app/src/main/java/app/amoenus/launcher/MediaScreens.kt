@@ -882,6 +882,39 @@ private fun LibraryTab(section: PlexSection, genre: PlexGenre?, onClearGenre: ()
     LaunchedEffect(ck) { if (items.isEmpty()) loadMore() }
     LaunchedEffect(items.size > 0) { if (items.isNotEmpty()) { delay(120); mem.restore("p/${items.first().ratingKey}") } }
 
+    // Buchstaben-Leiste (nur bei Sortierung nach Titel): Plex nennt je Anfangsbuchstabe die Zahl der Titel –
+    // daraus ergibt sich die Stelle im Raster, ohne alles vorher laden zu müssen
+    val letters by produceState<List<Pair<String, Int>>?>(null, ck) {
+        value = if (sort == SortMode.Title) env.source.firstCharacters(section, unwatched, genre?.key) else null
+    }
+    var jump by remember(ck) { mutableStateOf<Int?>(null) }
+    // Zum gewählten Buchstaben: fehlende Titel bis dahin in größeren Stücken nachladen, dann hinscrollen
+    LaunchedEffect(jump) {
+        val target = jump ?: return@LaunchedEffect
+        delay(250)
+        while (items.size <= target && (total < 0 || items.size < total) && !loading) {
+            loading = true
+            val got = env.source.page(section, items.size, (target - items.size + 60).coerceAtMost(300), sort.sort, unwatched, genre?.key)
+            loading = false
+            if (got == null || got.first.isEmpty()) break
+            items.addAll(got.first); total = got.second
+            env.cache[ck] = items.toList(); env.cache["$ck.total"] = total
+        }
+        if (target < items.size) grid.animateScrollToItem(target - target % 7)
+    }
+    // OK/◀ in der Leiste: zum ersten Titel des Buchstabens – wartet, bis er geladen und im Bild ist
+    var enterTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(enterTick) {
+        if (enterTick == 0) return@LaunchedEffect
+        val t = jump ?: return@LaunchedEffect
+        var n = 0
+        while (items.size <= t && n++ < 50) delay(100)
+        val it = items.getOrNull(t) ?: return@LaunchedEffect
+        grid.scrollToItem(t - t % 7)
+        delay(80)
+        runCatching { mem.req("p/${it.ratingKey}").requestFocus() }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 36.dp, end = 36.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             SortMode.entries.forEach { m -> GlassChip(tr(m.label), { sort = m }, selected = sort == m, height = 30.dp, fontSize = 12f) }
@@ -892,15 +925,52 @@ private fun LibraryTab(section: PlexSection, genre: PlexGenre?, onClearGenre: ()
             if (total >= 0) Text(if (total == 1) tr("1 Titel") else tr("%d Titel").format(total), color = MediaUi.Dim, fontSize = 12.sp)
         }
         if (total == 0) Text(tr("Keine Titel gefunden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(36.dp))
+        Row(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            GridCells.Fixed(7), state = grid,
-            contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 30.dp),
+            GridCells.Fixed(7), state = grid, modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 36.dp, end = if (letters.isNullOrEmpty()) 36.dp else 10.dp, top = 6.dp, bottom = 30.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             itemsIndexed(items, key = { _, it -> it.ratingKey ?: it.key }) { i, it ->
                 if (i >= items.size - 14) LaunchedEffect(items.size) { scope.launch { loadMore() } }
                 PosterCard(it, Dp.Unspecified, Modifier.fillMaxWidth().remembered(mem, "p/${it.ratingKey}"), bare = false,
                     onFocus = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
+            }
+        }
+        letters?.takeIf { it.size > 1 }?.let { l -> AlphabetBar(l, onLetter = { jump = it }, onEnter = { enterTick++ }) }
+        }
+    }
+}
+
+/**
+ * Buchstaben ganz rechts neben dem Raster: mit ▶ von der rechten Kachelreihe hinein, ▲ ▼ wählt den Buchstaben
+ * (das Raster springt mit), OK oder ◀ geht zum ersten Titel mit diesem Buchstaben. Dezent, solange sie nicht gewählt ist.
+ */
+@Composable
+private fun AlphabetBar(letters: List<Pair<String, Int>>, onLetter: (Int) -> Unit, onEnter: () -> Unit) {
+    var active by remember { mutableStateOf(false) }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (active) 1f else 0.35f, tween(200), label = "abc")
+    val starts = remember(letters) { letters.runningFold(0) { acc, p -> acc + p.second }.dropLast(1) }
+    Column(
+        Modifier.width(34.dp).fillMaxHeight().padding(end = 8.dp, top = 6.dp, bottom = 24.dp).graphicsLayer { this.alpha = alpha }
+            .onFocusChanged { active = it.hasFocus }.focusGroup(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        letters.forEachIndexed { i, (l, _) ->
+            val interaction = remember { MutableInteractionSource() }
+            val focused by interaction.collectIsFocusedAsState()
+            LaunchedEffect(focused) { if (focused) onLetter(starts[i]) }
+            Box(
+                Modifier.weight(1f).aspectRatio(1f, matchHeightConstraintsFirst = true).clip(CircleShape)
+                    .background(if (focused) MediaUi.Focus else Color.Transparent)
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.DirectionLeft)) { onEnter(); true }
+                        else e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.DirectionLeft
+                    }
+                    .focusable(interactionSource = interaction),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(l, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 11.sp, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
             }
         }
     }

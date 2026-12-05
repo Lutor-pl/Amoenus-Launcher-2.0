@@ -59,6 +59,8 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
         val all = (if (section.isShows) shows else movies).let { l -> (0 until 5).flatMap { r -> l.map { it.copy(ratingKey = it.ratingKey + "_$r") } } }
         return all.drop(start).take(size) to all.size
     }
+    override suspend fun firstCharacters(section: PlexSection, unwatched: Boolean, genre: String?) =
+        listOf("#" to 2, "A" to 3, "B" to 4, "D" to 6, "E" to 3, "F" to 2, "G" to 5, "H" to 4, "K" to 6, "M" to 3, "N" to 4, "P" to 2, "S" to 1)
     override suspend fun genres(section: PlexSection) = listOf("Action", "Animation", "Doku", "Drama", "Familie", "Fantasy", "Komödie", "Krimi", "Thriller", "Western")
         .map { PlexGenre(it.lowercase(), it) }
     override suspend fun item(ratingKey: String) = when {
@@ -225,6 +227,24 @@ class MediaUiTest {
         keys("U")
         rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
         shot("54-uhd-hoch-zur-empfehlung")
+    }
+
+    @Test fun alphabetBar() {
+        start(MediaRoute.Section(PlexSection("3", "Filme HD", "movie")), FakeSource())
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("U", "R", "OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("D", "D")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("R", "R", "R", "R", "R", "R", "R")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("62-alphabet-leiste")
+        keys("D", "D", "D", "D", "D", "D", "D", "D")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("63-alphabet-k")
+        keys("OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("64-alphabet-k-raster")
     }
 
     @Test fun showsHero() {

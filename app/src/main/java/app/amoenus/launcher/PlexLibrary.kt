@@ -111,6 +111,8 @@ interface MediaSource {
     suspend fun recommendation(section: PlexSection): PlexMediaItem?
     suspend fun page(section: PlexSection, start: Int, size: Int, sort: String, unwatched: Boolean, genre: String?): Pair<List<PlexMediaItem>, Int>?
     suspend fun genres(section: PlexSection): List<PlexGenre>?
+    /** Anfangsbuchstaben in Titel-Reihenfolge mit der Zahl der Titel je Buchstabe (für die Buchstaben-Leiste). */
+    suspend fun firstCharacters(section: PlexSection, unwatched: Boolean, genre: String?): List<Pair<String, Int>>? = null
     suspend fun item(ratingKey: String): PlexMediaItem?
     suspend fun children(ratingKey: String): List<PlexMediaItem>?
     suspend fun onDeck(showKey: String): PlexMediaItem?
@@ -226,6 +228,16 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
         if (genre != null) q.append("&genre=${enc(genre)}")
         val c = container(q.toString())
         engine.metadata(c) to (c?.optInt("totalSize", -1)?.takeIf { it >= 0 } ?: c?.optInt("size") ?: 0)
+    }
+
+    override suspend fun firstCharacters(section: PlexSection, unwatched: Boolean, genre: String?): List<Pair<String, Int>>? = io {
+        val q = StringBuilder("/library/sections/${section.key}/firstCharacter?type=${section.itemType}")
+        if (unwatched) q.append("&unwatched=1")
+        if (genre != null) q.append("&genre=${enc(genre)}")
+        val dirs = container(q.toString())?.optJSONArray("Directory") ?: return@io null
+        (0 until dirs.length()).mapNotNull { dirs.optJSONObject(it) }
+            .map { it.optString("title").ifBlank { it.optString("key") } to it.optInt("size") }
+            .filter { it.first.isNotBlank() && it.second > 0 }
     }
 
     override suspend fun genres(section: PlexSection): List<PlexGenre>? = io {
