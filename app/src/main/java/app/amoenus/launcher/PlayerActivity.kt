@@ -357,9 +357,23 @@ class PlayerActivity : ComponentActivity() {
         // Zustand des Players abfragen (4× pro Sekunde)
         LaunchedEffect(s) {
             var tick = 0
+            var stuckSince = 0L
+            var lastPosSeen = -1L
+            var audioFixed = false
             while (true) {
                 val e = s.engine
                 position = s.position(); duration = s.duration()
+                // Wächter: Wiedergabe soll laufen, aber die Zeit steht (meist hängender Ton) → mpv-Ton zurücksetzen
+                val shouldRun = playing && seekTarget == null && menu == Menu.None
+                if (shouldRun && position == lastPosSeen && System.currentTimeMillis() - s.settleAt > 4000) {
+                    if (stuckSince == 0L) stuckSince = System.currentTimeMillis()
+                    if (!audioFixed && System.currentTimeMillis() - stuckSince > 6000) {
+                        audioFixed = true
+                        (e as? MpvEngine)?.audioFallback()
+                        s.settleAt = System.currentTimeMillis()
+                    }
+                } else stuckSince = 0L
+                lastPosSeen = position
                 val wasBuffering = buffering
                 buffering = e.isBuffering
                 if (!buffering) stallSince = 0

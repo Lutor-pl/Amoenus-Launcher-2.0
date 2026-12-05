@@ -390,7 +390,9 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
             // Ton über Android (AudioTrack), Ganzzahl-PCM: mit Fließkomma bleiben manche Fernseher stumm
             setOptionString("ao", "audiotrack,opensles")
             setOptionString("audiotrack-pcm-float", "no")
-            if (passthrough) setOptionString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
+            // Durchreichen nur, was über HDMI-ARC sicher ankommt: Dolby Digital (+) und DTS-Kern.
+            // DTS-HD/TrueHD würden auf vielen Fernsehern hängen bleiben (Bild wartet dann auf den Ton).
+            if (passthrough) setOptionString("audio-spdif", "ac3,eac3,dts")
             // Mehrkanal-PCM können viele Fernseher nicht → Stereo-Abmischung (Durchreichen bleibt davon unberührt)
             setOptionString("audio-channels", "stereo")
             setOptionString("audio-samplerate", "48000")
@@ -521,6 +523,16 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
             }
         }
         mpv.setPropertyString(if (kind == TrackKind.Audio) "aid" else "sid", id ?: "no")
+    }
+
+    /** Ton klemmt (z. B. Durchreichen klappt am Ausgang nicht): auf normale Tonausgabe umstellen. */
+    fun audioFallback() {
+        if (released) return
+        runCatching {
+            mpv.setPropertyString("audio-spdif", "")
+            mpv.command(arrayOf("ao-reload"))
+            positionMs.takeIf { it > 0 }?.let { seekTo(it) }
+        }
     }
 
     override fun release() {
