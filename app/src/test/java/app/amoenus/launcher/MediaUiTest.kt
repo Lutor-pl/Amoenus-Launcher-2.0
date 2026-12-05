@@ -83,6 +83,12 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
     override suspend fun account() = PlexUser("u1", "Slawek", null, false, true, true)
     override suspend fun homeUsers() = listOf(PlexUser("u1", "Slawek", null, false, true, true), PlexUser("u2", "Kinder", null, true, false))
     override suspend fun switchUser(uuid: String, pin: String?): String? { calls += "switch $uuid $pin"; return if (pin == "1234" || pin == null) null else "Falsche PIN." }
+    override suspend fun serverStats() = ServerStats(
+        (0 until 20).map { 18f + (it * 7 % 23) }, (0 until 20).map { 8f + (it * 5 % 11) }, (0 until 20).map { 41f + it % 4 }, (0 until 20).map { 12f },
+        (0 until 20).map { 22f + (it * 3 % 9) }, (0 until 20).map { 6f + (it % 5) })
+    override suspend fun serverSessions() = listOf(
+        ServerSession("Slawek", null, movies[1].copy(viewOffset = 50 * 60000L), "Philips TV", true, "playing", false, listOf("Direct Play", "4K", "HDR10", "TrueHD 7.1"), 48000, 50 * 60000L, 97 * 60000L, null),
+        ServerSession("Anna", null, episode(2, 4), "iPhone", false, "paused", true, listOf("Umwandeln", "1080p → 720p", "AAC"), 4200, 21 * 60000L, 47 * 60000L, "Bandbreite des Fernzugriffs zu klein"))
     override suspend fun servers() = listOf(PlexServerInfo("a", "Unraid", true, true, true), PlexServerInfo("b", "Freund", false, false, false))
     override suspend fun chooseServer(id: String?) = true
     override fun serverLabel() = "Unraid" to true
@@ -245,6 +251,22 @@ class MediaUiTest {
         keys("OK")
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         shot("64-alphabet-k-raster")
+    }
+
+    @Test fun serverWindowNarrow() {
+        start()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        keys("L", "L", "L", "L", "L", "L", "L", "L", "L", "U", "U", "U", "U", "U", "U")
+        keys("OK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("D", "OK")
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("65-server-schmal")
+        keys("D")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("66-server-schmal-unten")
     }
 
     @Test fun showsHero() {

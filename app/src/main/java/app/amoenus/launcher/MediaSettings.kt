@@ -480,50 +480,52 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
     Box(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp))) {
         Column(Modifier.fillMaxSize().then(if (embedded) Modifier.trapFocusExceptRight() else Modifier.clip(RoundedCornerShape(20.dp))
             .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(18.dp))) {
+            // Schmal wie die anderen Fenster: Kopf, Auslastung und Wiedergaben untereinander, alles scrollt mit
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (embedded) { Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)) }
-                Text(info?.name ?: env.source.serverLabel().first ?: tr("Server"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                val n = sessions?.size
-                Text(listOfNotNull(
-                    if (info?.owned == false) tr("geteilt") else tr("eigener Server"),
-                    if (active) tr("online") else null,
-                    n?.let { if (it == 1) tr("1 Wiedergabe") else tr("%d Wiedergaben").format(it) },
-                ).joinToString(" · ", prefix = "  ·  "), color = MediaUi.Dim, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                if (active) Text(tr("aktualisiert alle 5 s"), color = MediaUi.Dim, fontSize = 11.sp)
+                Text(info?.name ?: env.source.serverLabel().first ?: tr("Server"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(12.dp))
+            val n = sessions?.size
+            Text(listOfNotNull(
+                if (info?.owned == false) tr("geteilt") else tr("eigener Server"),
+                if (active) tr("online") else null,
+                n?.let { if (it == 1) tr("1 Wiedergabe") else tr("%d Wiedergaben").format(it) },
+            ).joinToString(" · "), color = MediaUi.Dim, fontSize = 12.sp, modifier = Modifier.padding(start = if (embedded) 24.dp else 0.dp, top = 2.dp))
+            Spacer(Modifier.height(10.dp))
             if (!active) {
                 Text(tr("Auslastung und Wiedergaben gibt es nur für den Server, mit dem du gerade verbunden bist."), color = MediaUi.Soft, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
-                Row {
-                    GlassChip(tr("Diesen Server verwenden"), {
-                        busy = true; scope.launch { val ok = env.source.chooseServer(id); busy = false; if (ok) env.reset() }
-                    }, Modifier.focusRequester(first), icon = Icons.Outlined.Dns)
-                    if (busy) MediaSpinner(Modifier.padding(start = 12.dp), 26.dp)
-                }
+                GlassChip(tr("Diesen Server verwenden"), {
+                    busy = true; scope.launch { val ok = env.source.chooseServer(id); busy = false; if (ok) env.reset() }
+                }, Modifier.focusRequester(first), icon = Icons.Outlined.Dns)
+                if (busy) MediaSpinner(Modifier.padding(top = 10.dp), 26.dp)
                 return@Column
             }
             val st = stats
-            if (st != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(tr("CPU"), st.cpu.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.cpuPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
-                    st.cpu, st.cpuPlex, 100f, Modifier.weight(1f))
-                StatCard(tr("Arbeitsspeicher"), st.ram.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.ramPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
-                    st.ram, st.ramPlex, 100f, Modifier.weight(1f))
-                val total = st.bwLocal.zip(st.bwRemote) { a, b -> a + b }
-                StatCard(tr("Bandbreite"), total.lastOrNull()?.let { "%.1f Mbit/s".format(I18n.locale, it) },
-                    tr("Lokal %1\$.1f · Fern %2\$.1f").format(I18n.locale, st.bwLocal.lastOrNull() ?: 0f, st.bwRemote.lastOrNull() ?: 0f),
-                    st.bwLocal, st.bwRemote, null, Modifier.weight(1f))
-            } else if (loaded) Text(tr("Auslastung gibt Plex nur dem Besitzer des Servers heraus."), color = MediaUi.Soft, fontSize = 13.sp)
-            Spacer(Modifier.height(14.dp))
-            Text(tr("Läuft gerade").uppercase(I18n.locale), color = MediaUi.Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Spacer(Modifier.height(6.dp))
             val list = sessions
-            when {
-                list == null && !loaded -> MediaSpinner(Modifier.padding(12.dp).focusRequester(first).focusable(), 28.dp)
-                list.isNullOrEmpty() -> Text(tr("Gerade schaut niemand."), color = MediaUi.Soft, fontSize = 14.sp,
-                    modifier = Modifier.padding(6.dp).focusRequester(first).focusable())
-                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(list, key = { i, it -> "${it.user}/${it.item.ratingKey}/$i" }) { i, se ->
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+                if (st != null) {
+                    item { StatCard(tr("CPU"), st.cpu.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.cpuPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
+                        st.cpu, st.cpuPlex, 100f, Modifier.fillMaxWidth()) }
+                    item { StatCard(tr("Arbeitsspeicher"), st.ram.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.ramPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
+                        st.ram, st.ramPlex, 100f, Modifier.fillMaxWidth()) }
+                    item {
+                        val total = st.bwLocal.zip(st.bwRemote) { a, b -> a + b }
+                        StatCard(tr("Bandbreite"), total.lastOrNull()?.let { "%.1f Mbit/s".format(I18n.locale, it) },
+                            tr("Lokal %1\$.1f · Fern %2\$.1f").format(I18n.locale, st.bwLocal.lastOrNull() ?: 0f, st.bwRemote.lastOrNull() ?: 0f),
+                            st.bwLocal, st.bwRemote, null, Modifier.fillMaxWidth())
+                    }
+                } else if (loaded) item { Text(tr("Auslastung gibt Plex nur dem Besitzer des Servers heraus."), color = MediaUi.Soft, fontSize = 13.sp) }
+                item {
+                    Text(tr("Läuft gerade").uppercase(I18n.locale) + if (active) "  ·  " + tr("aktualisiert alle 5 s") else "",
+                        color = MediaUi.Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+                when {
+                    list == null && !loaded -> item { MediaSpinner(Modifier.padding(12.dp).focusRequester(first).focusable(), 28.dp) }
+                    list.isNullOrEmpty() -> item { Text(tr("Gerade schaut niemand."), color = MediaUi.Soft, fontSize = 14.sp,
+                        modifier = Modifier.padding(6.dp).focusRequester(first).focusable()) }
+                    else -> itemsIndexed(list, key = { i, it -> "${it.user}/${it.item.ratingKey}/$i" }) { i, se ->
                         SessionRow(env, se, if (i == 0) Modifier.focusRequester(first) else Modifier)
                     }
                 }
@@ -534,13 +536,16 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
 
 @Composable
 private fun StatCard(title: String, value: String?, sub: String?, a: List<Float>, b: List<Float>, max: Float?, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.07f))
-        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)).padding(12.dp)) {
-        Text(title.uppercase(I18n.locale), color = MediaUi.Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        Text(value ?: "–", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        sub?.let { Text(it, color = MediaUi.Soft, fontSize = 11.sp, maxLines = 1) }
-        Spacer(Modifier.height(6.dp))
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(40.dp)) {
+    // Kompakt für das schmale Fenster: links Name, Wert und Zusatz, rechts der Verlauf
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f))
+        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title.uppercase(I18n.locale), color = MediaUi.Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text(value ?: "–", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            sub?.let { Text(it, color = MediaUi.Soft, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        androidx.compose.foundation.Canvas(Modifier.width(84.dp).height(34.dp)) {
             val top = max ?: ((a + b).maxOrNull() ?: 0f).coerceAtLeast(1f) * 1.15f
             fun line(v: List<Float>, c: Color, w: Float) {
                 if (v.size < 2) return
@@ -555,6 +560,10 @@ private fun StatCard(title: String, value: String?, sub: String?, a: List<Float>
     }
 }
 
+/**
+ * Eine laufende Wiedergabe, kompakt für das schmale Fenster: wer und auf welchem Gerät, was läuft, wie es läuft
+ * (Direkt/Umwandeln, Qualität, Lokal/Fern) und wie weit. OK klappt Einzelheiten auf (Grund fürs Umwandeln, Datenrate).
+ */
 @Composable
 private fun SessionRow(env: MediaEnv, se: ServerSession, modifier: Modifier) {
     val interaction = remember { MutableInteractionSource() }
@@ -562,40 +571,47 @@ private fun SessionRow(env: MediaEnv, se: ServerSession, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
     val fg = if (focused) MediaUi.FocusText else Color.White
     val dim = if (focused) MediaUi.FocusText.copy(alpha = 0.7f) else MediaUi.Soft
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.05f))
-        .clickable(interactionSource = interaction, indication = null) { open = !open }.padding(8.dp)) {
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.06f))
+        .clickable(interactionSource = interaction, indication = null) { open = !open }.padding(10.dp)) {
+        // Wer, auf welchem Gerät, Status
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Avatar(se.user, 32.dp, focused, se.userThumb)
-            Spacer(Modifier.width(10.dp))
-            PlexImage(env.images, se.item.thumb ?: se.item.grandparentThumb, 80, 120, Modifier.width(30.dp).height(44.dp).clip(RoundedCornerShape(4.dp)))
-            Spacer(Modifier.width(10.dp))
+            Avatar(se.user, 26.dp, focused, se.userThumb)
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(listOfNotNull(se.item.displayTitle, se.item.episodeLine).joinToString(" – "), color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Text("  ·  " + se.user + if (se.state == "paused") "  ·  " + tr("pausiert") else "", color = dim, fontSize = 12.sp, maxLines = 1)
-                }
-                Spacer(Modifier.height(3.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    se.tags.forEachIndexed { i, t ->
-                        val warn = i == 0 && se.transcoding
-                        Text(t, color = if (warn && !focused) MediaUi.Orange else fg, fontSize = 10.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.border(1.dp, if (warn && !focused) MediaUi.Orange else fg.copy(alpha = 0.45f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
-                    }
-                    Text(listOfNotNull(se.player, if (se.local) tr("Lokal") else tr("Fernzugriff"), se.kbps?.let { "%.1f Mbit/s".format(I18n.locale, it / 1000f) }).joinToString(" · "),
-                        color = dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(5.dp))
-                ProgressBar(if (se.duration > 0) se.viewOffset.toFloat() / se.duration else 0f, Modifier.fillMaxWidth())
+                Text(se.user, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(se.player, if (se.local) tr("Lokal") else tr("Fernzugriff")).joinToString(" · "), color = dim, fontSize = 10.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(10.dp))
-            Text(fmtTime(se.viewOffset) + "\n" + tr("von %s").format(fmtTime(se.duration)), color = dim, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            if (se.state == "paused") Text(tr("pausiert"), color = dim, fontSize = 10.sp)
         }
+        Spacer(Modifier.height(8.dp))
+        // Was läuft
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PlexImage(env.images, se.item.thumb ?: se.item.grandparentThumb, 80, 120, Modifier.width(28.dp).height(42.dp).clip(RoundedCornerShape(4.dp)))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(se.item.displayTitle ?: se.item.title, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                se.item.episodeLine?.let { Text(it, color = dim, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        // Wie es läuft: erstes Kästchen orange, wenn umgewandelt wird
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            se.tags.forEachIndexed { i, t ->
+                val warn = i == 0 && se.transcoding
+                Text(t, color = if (warn && !focused) MediaUi.Orange else fg, fontSize = 9.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                    modifier = Modifier.border(1.dp, if (warn && !focused) MediaUi.Orange else fg.copy(alpha = 0.45f), RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+            }
+            se.kbps?.let { Text("%.1f Mbit/s".format(I18n.locale, it / 1000f), color = dim, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)) }
+        }
+        Spacer(Modifier.height(7.dp))
+        // Wie weit
+        ProgressBar(if (se.duration > 0) se.viewOffset.toFloat() / se.duration else 0f, Modifier.fillMaxWidth())
+        Text(fmtTime(se.viewOffset) + " / " + fmtTime(se.duration), color = dim, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
         if (open) Text(listOfNotNull(
             se.reason?.takeIf { it.isNotBlank() },
-            se.player?.let { tr("Gerät: %s").format(it) },
             se.kbps?.let { tr("Datenrate: %s").format("%.1f Mbit/s".format(I18n.locale, it / 1000f)) },
-        ).joinToString("   ·   "), color = dim, fontSize = 12.sp, modifier = Modifier.padding(start = 82.dp, top = 6.dp))
+        ).joinToString("\n"), color = dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

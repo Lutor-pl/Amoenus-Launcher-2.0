@@ -243,10 +243,8 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
     LaunchedEffect(open) { if (!open) { pages.clear(); panelMemory.clear() } }
     LaunchedEffect(env.refreshTick) { pages.clear() }
     val page = pages.lastOrNull()
-    // Alle Fenster so schmal wie das Hauptmenü – nur die Server-Übersicht nimmt die ganze Breite
-    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    val panelWidth = if (page?.startsWith("server:") == true) screenW - 28.dp else MenuExpanded
-    val width by animateDpAsState(if (open) panelWidth else MenuCollapsed, tween(180), label = "menu")
+    // Alle Fenster so schmal wie das Hauptmenü – auch die Server-Übersicht (Inhalt untereinander)
+    val width by animateDpAsState(if (open) MenuExpanded else MenuCollapsed, tween(180), label = "menu")
     fun push(p: String) { switchAt[0] = System.currentTimeMillis(); pages.add(p) }
     fun pop() { switchAt[0] = System.currentTimeMillis(); if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
     val panelEnv = remember(env) {
@@ -1341,6 +1339,7 @@ private fun WatchlistPage() {
     }
     LaunchedEffect(data) { data?.first?.firstOrNull()?.let { delay(120); mem.restore("w/${it.ratingKey}") } }
     val (shownW, hoverW) = rememberHover()
+    val wScope = rememberCoroutineScope()
     val d = data
     when {
         failed -> Column { WatchlistHeader(null); EmptyNote(tr("Die Watchlist konnte nicht geladen werden.") + (env.source.watchlistError()?.let { " ($it)" } ?: "")) }
@@ -1358,7 +1357,11 @@ private fun WatchlistPage() {
                     Spacer(Modifier.weight(1f))
                     RowProgress(shown)
                     ItemRow(tr("Watchlist") + "  ·  " + watchlistCount(d), d.first, mem, "w", landscape = false, onFocusItem = { hoverW(it) }, compact = true) {
-                        if (it.isShow || it.isSeason) env.openItem(it) else env.resume(it)
+                        if (it.isShow) wScope.launch {
+                            // Serie: die angefangene bzw. nächste Folge (wie „Weiterschauen“), sonst die Serienseite
+                            val ep = it.ratingKey?.let { k -> env.source.onDeck(k) }
+                            if (ep != null) env.resume(ep) else env.openItem(it)
+                        } else if (it.isSeason) env.openItem(it) else env.resume(it)
                     }
                     Spacer(Modifier.height(RowLift))
                 }
