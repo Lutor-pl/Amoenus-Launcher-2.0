@@ -142,6 +142,8 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
     val holder = rememberSaveableStateHolder()
     /** Zeitpunkt des letzten ◀ – nur dann darf der Fokus ins Seitenmenü wechseln. */
     val leftAt = remember { longArrayOf(0L) }
+    /** Zeitpunkt des letzten Seitenwechsels im Seitenfenster (Profil, Server …). */
+    val menuSwitchAt = remember { longArrayOf(0L) }
     val top = stack.last()
 
     fun open(r: MediaRoute) {
@@ -185,7 +187,10 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
             // Das Menü schließt sich erst, wenn die Auswahl wirklich im Inhalt landet – nicht schon, wenn sie
             // im Menü kurz verloren geht (z. B. während eine Liste lädt)
             Box(Modifier.fillMaxSize().padding(start = MenuCollapsed).focusRequester(contentFocus)
-                .onFocusChanged { if (it.hasFocus && menuOpen) menuOpen = false }) {
+                .onFocusChanged {
+                    // Während das Seitenfenster die Seite wechselt, kann die Auswahl kurz im Inhalt landen – dann nicht schließen
+                    if (it.hasFocus && menuOpen && System.currentTimeMillis() - menuSwitchAt[0] > 700) menuOpen = false
+                }) {
                 when {
                     failed -> ServerError { loadTick++ }
                     sections == null -> MediaSpinner(Modifier.align(Alignment.Center))
@@ -204,7 +209,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                 }
             }
             SideMenu(
-                env, sections.orEmpty(), top, stack.lastOrNull { it !is MediaRoute.Detail }?.id, menuOpen,
+                env, sections.orEmpty(), top, stack.lastOrNull { it !is MediaRoute.Detail }?.id, menuOpen, menuSwitchAt,
                 canEnter = { menuOpen || System.currentTimeMillis() - leftAt[0] < 700 },
                 onOpenChange = { menuOpen = it },
                 onPick = { open(it) },
@@ -220,7 +225,7 @@ private val MenuExpanded = 272.dp
 // ================================================================================== Seitenmenü
 
 @Composable
-private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaRoute, menuKey: String?, open: Boolean, canEnter: () -> Boolean,
+private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaRoute, menuKey: String?, open: Boolean, switchAt: LongArray, canEnter: () -> Boolean,
                      onOpenChange: (Boolean) -> Unit, onPick: (MediaRoute) -> Unit) {
     // Profil und seine Einstellungen öffnen sich im selben Fenster (Stapel: "account", "users", …)
     val pages = remember { mutableStateListOf<String>() }
@@ -231,8 +236,8 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val panelWidth = if (page?.startsWith("server:") == true) screenW - 28.dp else MenuExpanded
     val width by animateDpAsState(if (open) panelWidth else MenuCollapsed, tween(180), label = "menu")
-    fun push(p: String) { pages.add(p) }
-    fun pop() { if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
+    fun push(p: String) { switchAt[0] = System.currentTimeMillis(); pages.add(p) }
+    fun pop() { switchAt[0] = System.currentTimeMillis(); if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
     val panelEnv = remember(env) {
         MediaEnv(env.source, env.images, env.actions, { r ->
             // Unterseiten (auch die Server-Übersicht) bleiben im Fenster; Zurück führt eine Ebene hoch
