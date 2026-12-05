@@ -482,6 +482,9 @@ internal fun DockTile(onClick: () -> Unit, interaction: MutableInteractionSource
     ) { Box(Modifier.fillMaxSize(), content = content) }
 }
 
+/** Abstand der untersten Reihe zum Bildschirmrand – die Kacheln hängen nicht ganz unten. */
+internal val RowLift = 28.dp
+
 /** Raster, das nicht selbst mitscrollt – die gewählte Zeile rastet über [pinGridLine] oben ein. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -702,6 +705,7 @@ private fun HomePage(sections: List<PlexSection>) {
                     Spacer(Modifier.weight(1f))
                     RowProgress(focusedItem)
                     ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, compact = true, bare = true) { env.resume(it) }
+                    Spacer(Modifier.height(RowLift))
                 }
             }
             sections.forEachIndexed { si, s ->
@@ -711,6 +715,7 @@ private fun HomePage(sections: List<PlexSection>) {
                         RowProgress(focusedItem)
                         ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
                             onFocusItem = { hoveredItem = it }, compact = true, bare = true) { env.openItem(it) }
+                        Spacer(Modifier.height(RowLift))
                     }
                 }
             }
@@ -829,6 +834,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                         ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = true,
                             modifier = rowFocus.focusRequester(firstRowFocus).focusGroup()) { open(r.first, it) }
                     }
+                    Spacer(Modifier.height(RowLift))
                 }
             }
             // Weitere Reihen: jede eine eigene Seite, die Reihe ganz unten
@@ -840,6 +846,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                         RowProgress(shown)
                         ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = true,
                             modifier = if (firstRow == null && i == 0) Modifier.focusRequester(firstRowFocus).focusGroup() else Modifier) { open(r.first, it) }
+                        Spacer(Modifier.height(RowLift))
                     }
                 }
             }

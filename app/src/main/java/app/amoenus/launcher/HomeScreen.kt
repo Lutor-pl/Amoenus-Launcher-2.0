@@ -607,7 +607,7 @@ private fun ContinueWatchingPage(
                 }
             }
         }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = 28.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = 28.dp + RowLift)) {
             // Fortschritt des gewählten Titels über „Aktualisieren“, „Aktualisieren“ über der Überschrift „Weiterschauen“ –
             // jeweils mit demselben Abstand
             Column(Modifier.fillMaxWidth().padding(start = 48.dp, end = 36.dp)) {
