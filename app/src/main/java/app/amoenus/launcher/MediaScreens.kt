@@ -677,7 +677,7 @@ private fun RecommendedTab(section: PlexSection) {
     LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; delay(500); preview = h }
     val shown = preview ?: rec
     LaunchedEffect(shown) { env.setBackdrop(shown?.backdropImage) }
-    LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/play") } }
+    LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/info") } }
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     PinnedRows(listState) { LazyColumn(state = listState, contentPadding = PaddingValues(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -725,11 +725,9 @@ private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory, isRecommen
                 Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
             }
             Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val playKey = if (item.isShow) item.openEpisodeRatingKey else item.ratingKey
-                GlassChip(tr("Ansehen"), {
-                    if (playKey != null) env.actions.play(playKey, -1) else env.openItem(item)
-                }, icon = Icons.Outlined.PlayArrow, modifier = Modifier.remembered(mem, "rec/play"))
+            // „Ansehen“ gibt es nicht mehr – OK auf einer Kachel öffnet den Titel. „Details“ nur für die Empfehlung,
+            // denn sie ist keine Kachel der Reihe; bei der Vorschau einer Kachel bleibt das Fenster ohne Knöpfe.
+            if (isRecommendation) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassChip(tr("Details"), { env.openItem(item) }, icon = Icons.Outlined.Info, modifier = Modifier.remembered(mem, "rec/info"))
             }
         }
