@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -429,6 +430,24 @@ private fun RowTitle(text: String) {
     Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 36.dp, bottom = 8.dp, top = 6.dp))
 }
 
+/**
+ * Bildkachel mit derselben Karte wie die Favoritenleiste des Launchers: im Fokus 10 % größer und mit dem
+ * gleichen Glühen (Amoenus-Glasfarbe, 18 dp), ohne Rand.
+ */
+@Composable
+internal fun DockTile(onClick: () -> Unit, interaction: MutableInteractionSource, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    androidx.tv.material3.Card(
+        onClick = onClick,
+        modifier = modifier,
+        interactionSource = interaction,
+        shape = androidx.tv.material3.CardDefaults.shape(MediaUi.Card),
+        colors = androidx.tv.material3.CardDefaults.colors(containerColor = Color.White.copy(alpha = 0.07f)),
+        scale = androidx.tv.material3.CardDefaults.scale(focusedScale = 1.1f),
+        border = androidx.tv.material3.CardDefaults.border(focusedBorder = androidx.tv.material3.Border.None),
+        glow = androidx.tv.material3.CardDefaults.glow(focusedGlow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp)),
+    ) { Box(Modifier.fillMaxSize(), content = content) }
+}
+
 /** Hochformat-Poster mit Titel; Haken bei gesehen, Zahl der ungesehenen Folgen bei Serien. */
 @Composable
 private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
@@ -437,10 +456,7 @@ private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modi
     val focused by interaction.collectIsFocusedAsState()
     LaunchedEffect(focused) { if (focused) onFocus() }
     Column(modifier.width(width)) {
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).focusFrame(focused).clip(MediaUi.Card)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-        ) {
+        DockTile(onClick, interaction, Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PlexImage(env.images, item.thumb ?: item.grandparentThumb, 240, 360, Modifier.fillMaxSize())
             WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
             item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
@@ -470,10 +486,7 @@ private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String, sub: St
     val focused by interaction.collectIsFocusedAsState()
     LaunchedEffect(focused) { if (focused) onFocus() }
     Column(modifier.width(width)) {
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).focusFrame(focused).clip(MediaUi.Card)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-        ) {
+        DockTile(onClick, interaction, Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             PlexImage(env.images, item.landscapeImage, 400, 225, Modifier.fillMaxSize())
             if (item.isEpisode && item.watched && item.progress == null) WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
             item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
@@ -498,30 +511,44 @@ private fun MediaEnv.openItem(item: PlexMediaItem) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private val LocalRowSpec = staticCompositionLocalOf<androidx.compose.foundation.gestures.BringIntoViewSpec?> { null }
 
+/** Rollt die Liste so, dass die Reihe mit diesem Index oben steht (von [PinnedRows] bereitgestellt). */
+private val LocalPinRow = staticCompositionLocalOf<((Int) -> Unit)?> { null }
+
 /**
- * Senkrechte Liste aus Reihen, die beim Wechseln der Reihe immer an derselben Stelle einrastet: Die gewählte Reihe
- * steht oben, die Reihe darüber verschwindet ganz – nichts springt mehr hin und her.
+ * Senkrechte Liste aus Reihen, die beim Wechsel der Reihe immer an derselben Stelle einrastet: Die gewählte Reihe
+ * steht oben und füllt den Platz, die Reihen darüber und darunter sind nicht zu sehen. Wischen innerhalb einer
+ * Reihe bewegt die Liste nicht – nichts springt.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun PinnedRows(content: @Composable () -> Unit) {
+private fun PinnedRows(state: androidx.compose.foundation.lazy.LazyListState, content: @Composable () -> Unit) {
     val default = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
-    val top = with(androidx.compose.ui.platform.LocalDensity.current) { 62.dp.toPx() }
-    val spec = remember(top) {
+    val scope = rememberCoroutineScope()
+    // Senkrecht nie selbst mitscrollen – das übernimmt allein das Einrasten der Reihe
+    val spec = remember {
         object : androidx.compose.foundation.gestures.BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - top
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
         }
     }
-    CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec, LocalRowSpec provides default) { content() }
+    val pin: (Int) -> Unit = remember(state) { { i -> scope.launch { state.animateScrollToItem(i) } } }
+    CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec,
+        LocalRowSpec provides default, LocalPinRow provides pin) { content() }
+}
+
+/** Diese Reihe rastet oben ein, sobald etwas darin gewählt wird. */
+@Composable
+private fun Modifier.pinRow(index: Int): Modifier {
+    val pin = LocalPinRow.current ?: return this
+    return this.onFocusChanged { if (it.hasFocus) pin(index) }
 }
 
 /** Reihe aus Postern oder Querformat-Kacheln. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory, rowKey: String, landscape: Boolean, onFocusItem: (PlexMediaItem) -> Unit,
-                    onClick: (PlexMediaItem) -> Unit) {
+                    modifier: Modifier = Modifier, onClick: (PlexMediaItem) -> Unit) {
     if (items.isEmpty()) return
-    Column {
+    Column(modifier) {
         RowTitle(title)
         CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (LocalRowSpec.current ?: androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current)) {
         LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 26.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -570,17 +597,18 @@ private fun HomePage(sections: List<PlexSection>) {
     Column(Modifier.fillMaxSize()) {
         Hero(focusedItem, Modifier.fillMaxHeight(0.36f))
         if (cont == null) Box(Modifier.fillMaxWidth().weight(1f)) { MediaSpinner(Modifier.align(Alignment.Center)) }
-        else PinnedRows { LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        else { val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
+        PinnedRows(homeList) { LazyColumn(Modifier.fillMaxWidth().weight(1f), state = homeList, verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item(key = "cont") {
-                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { focusedItem = it }) { env.openItem(it) }
+                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { focusedItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(0)) { env.openItem(it) }
             }
-            sections.forEach { s ->
+            sections.forEachIndexed { si, s ->
                 item(key = "sec${s.key}") {
                     ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
-                        onFocusItem = { focusedItem = it }) { env.openItem(it) }
+                        onFocusItem = { focusedItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(si + 1)) { env.openItem(it) }
                 }
             }
-        } }
+        } } }
     }
 }
 
@@ -588,6 +616,7 @@ private fun HomePage(sections: List<PlexSection>) {
 
 private enum class SectionTab(val label: String) { Recommended("Empfehlungen"), Library("Mediathek"), Categories("Kategorien") }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SectionPage(section: PlexSection) {
     val env = LocalMedia.current
@@ -599,7 +628,7 @@ private fun SectionPage(section: PlexSection) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(section.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.focusProperties { enter = { tabFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTab.entries.forEach { t ->
                     GlassChip(tr(t.label), { tab = t; if (t != SectionTab.Library) genreKey = null }, selected = tab == t,
                         modifier = if (tab == t) Modifier.focusRequester(tabFocus) else Modifier)
@@ -641,15 +670,20 @@ private fun RecommendedTab(section: PlexSection) {
     LaunchedEffect(rec) { env.setBackdrop(rec?.backdropImage) }
     LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/play") } }
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
-    PinnedRows { LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val base = if (rec != null) 1 else 0
+    PinnedRows(listState) { LazyColumn(state = listState, contentPadding = PaddingValues(top = 6.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         rec?.let { r ->
-            item(key = "rec") { RecommendationCard(r, mem) }
+            item(key = "rec") {
+                // Empfehlung immer ganz zeigen: Wird sie gewählt, rollt die Liste an den Anfang
+                Box(Modifier.pinRow(0)) { RecommendationCard(r, mem) }
+            }
         }
         item(key = "prog") {
-            ItemRow(tr("Fortsetzen"), prog.orEmpty(), mem, "prog", landscape = true, onFocusItem = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
+            ItemRow(tr("Fortsetzen"), prog.orEmpty(), mem, "prog", landscape = true, onFocusItem = { env.setBackdrop(it.backdropImage) }, modifier = Modifier.fillParentMaxHeight().pinRow(base)) { env.openItem(it) }
         }
         item(key = "recent") {
-            ItemRow(tr("Zuletzt hinzugefügt"), recent.orEmpty(), mem, "recent", landscape = false, onFocusItem = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
+            ItemRow(tr("Zuletzt hinzugefügt"), recent.orEmpty(), mem, "recent", landscape = false, onFocusItem = { env.setBackdrop(it.backdropImage) }, modifier = Modifier.fillParentMaxHeight().pinRow(base + 1)) { env.openItem(it) }
         }
     } }
 }
@@ -1222,13 +1256,14 @@ private fun SearchPage() {
         when {
             r == null -> Text(tr("Mindestens zwei Buchstaben eingeben."), color = MediaUi.Dim, fontSize = 14.sp, modifier = Modifier.padding(start = 74.dp))
             r.isEmpty() && !searching -> Text(tr("Nichts gefunden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 74.dp))
-            else -> PinnedRows { LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                itemsIndexed(r, key = { _, h -> h.id }) { _, h ->
-                    ItemRow(h.title, h.items, mem, "s-${h.id}", landscape = h.id == "episode", onFocusItem = { env.setBackdrop(it.backdropImage) }) { item ->
+            else -> { val searchList = androidx.compose.foundation.lazy.rememberLazyListState()
+            PinnedRows(searchList) { LazyColumn(state = searchList, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                itemsIndexed(r, key = { _, h -> h.id }) { hi, h ->
+                    ItemRow(h.title, h.items, mem, "s-${h.id}", landscape = h.id == "episode", onFocusItem = { env.setBackdrop(it.backdropImage) }, modifier = Modifier.fillParentMaxHeight().pinRow(hi)) { item ->
                         env.openItem(item)
                     }
                 }
-            } }
+            } } }
         }
     }
 }
