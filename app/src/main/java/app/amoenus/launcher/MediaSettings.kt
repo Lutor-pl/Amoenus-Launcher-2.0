@@ -15,8 +15,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.People
@@ -113,9 +121,23 @@ private fun SetSection(text: String) {
 private fun SetPage(title: String, subtitle: String? = null, content: androidx.compose.foundation.lazy.LazyListScope.(first: FocusRequester) -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(120); runCatching { first.requestFocus() } }
+    if (LocalEmbeddedPage.current) {
+        // Im Seitenfenster: ohne eigenes Glas, mit Pfeil für „Zurück“
+        Column(Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            subtitle?.let { Text(it, color = MediaUi.Dim, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, top = 2.dp)) }
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) { content(first) }
+        }
+        return
+    }
     Box(Modifier.fillMaxSize().padding(start = 30.dp, top = 24.dp, bottom = 24.dp)) {
-        Column(Modifier.width(500.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(MediaUi.Bg.copy(alpha = 0.55f))
-            .mediaGlass(RoundedCornerShape(20.dp)).trapFocus().padding(horizontal = 16.dp, vertical = 16.dp)) {
+        Column(Modifier.width(500.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp))
+            .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(horizontal = 16.dp, vertical = 16.dp)) {
             Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
             subtitle?.let { Text(it, color = MediaUi.Dim, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, top = 2.dp)) }
             Spacer(Modifier.height(8.dp))
@@ -123,6 +145,9 @@ private fun SetPage(title: String, subtitle: String? = null, content: androidx.c
         }
     }
 }
+
+/** true, wenn eine Einstellungsseite im Seitenfenster der Mediatheken steht. */
+internal val LocalEmbeddedPage = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 // ================================================================================== Profil (Benutzerkachel)
 
@@ -145,7 +170,7 @@ fun AccountPage(env: MediaEnv) {
         }
         item { SetRow(tr("Profil wechseln"), { env.open(MediaRoute.Settings("users")) }, Modifier.focusRequester(first), tr("Plex-Home-Benutzer, mit PIN"), Icons.Outlined.People, chevron = true) }
         item { SetRow(tr("Server"), { env.open(MediaRoute.Settings("servers")) }, subtitle = listOfNotNull(server, if (local) tr("im Heimnetz") else tr("über das Internet")).joinToString(" · "), icon = Icons.Outlined.Dns, chevron = true) }
-        item { SetRow(tr("Video und Audio"), { env.open(MediaRoute.Settings("video")) }, subtitle = tr("Qualität, Direct Play, Ton"), icon = Icons.Outlined.Tune, chevron = true) }
+        item { SetRow(tr("Video und Audio"), { env.open(MediaRoute.Settings("video")) }, subtitle = tr("Fernzugriff, Ton"), icon = Icons.Outlined.Tune, chevron = true) }
         item { SetRow(tr("Wiedergabe"), { env.open(MediaRoute.Settings("playback")) }, subtitle = tr("Player, Vorspann, andere Apps"), icon = Icons.Outlined.PlayCircleOutline, chevron = true) }
     }
 }
@@ -158,6 +183,7 @@ fun SettingsPage(env: MediaEnv, page: String) {
         "users" -> UsersPage(env)
         "servers" -> ServersPage(env)
         "video" -> VideoAudioPage(env)
+        "remote" -> RemotePage(env)
         "output" -> AudioOutputPage()
         "playback" -> PlaybackPage(env)
         "players" -> PlayersPage()
@@ -244,28 +270,95 @@ private fun ServersPage(env: MediaEnv) {
 
 @Composable
 private fun VideoAudioPage(env: MediaEnv) {
+    // Qualität und Direct Play gibt es nicht mehr als Schalter: immer zuerst Original, Direct Stream fest an.
     val ctx = LocalContext.current
-    var direct by remember { mutableStateOf(PlayerSettings.directPlay(ctx)) }
-    var stream by remember { mutableStateOf(PlayerSettings.directStream(ctx)) }
-    var force by remember { mutableStateOf(PlayerSettings.forceDirectPlay(ctx)) }
     var pass by remember { mutableStateOf(PlayerSettings.passthrough(ctx)) }
     val output = remember(env.refreshTick) { PlayerSettings.audioOutput(ctx) }
+    val down = remember(env.refreshTick) { PlayerSettings.netDown(ctx) }
+    val up = remember(env.refreshTick) { PlayerSettings.netUp(ctx) }
     SetPage(tr("Video und Audio")) { first ->
-        item { SetSection(tr("Qualität")) }
-        item { SetRow(tr("Im Heimnetz"), {}, Modifier.focusRequester(first), tr("Immer Original – volle Qualität"), value = tr("Maximum")) }
+        item { SetSection(tr("Verbindung")) }
         item {
-            // Unterwegs: nur Direct Play erzwingen an/aus – die Qualität wählt man beim laufenden Film in der Bedienleiste
-            SetRow(tr("Unterwegs (Fernzugriff)"), { force = !force; PlayerSettings.setForceDirectPlay(ctx, force) },
-                subtitle = if (force) tr("Direct Play erzwungen – nie umwandeln") else tr("Erst Original, bei Stocken ein Vorschlag"), toggle = force)
+            SetRow(tr("Fernzugriff"), { env.open(MediaRoute.Settings("remote")) }, Modifier.focusRequester(first),
+                subtitle = tr("Für Fern-Streaming: Download und Upload"), icon = Icons.Outlined.Public,
+                value = if (down == 0 && up == 0) tr("Nicht eingetragen") else "${if (down > 0) down else "–"} / ${if (up > 0) up else "–"}", chevron = true)
         }
-        item { SetSection(tr("Wiedergabe")) }
-        item { SetRow(tr("Direct Play erlauben"), { direct = !direct; PlayerSettings.setDirectPlay(ctx, direct) }, subtitle = tr("Originaldatei ohne Umwandlung"), toggle = direct) }
-        item { SetRow(tr("Direct Stream erlauben"), { stream = !stream; PlayerSettings.setDirectStream(ctx, stream) }, subtitle = tr("Beim Umwandeln bleibt das Bild, nur Ton und Container werden angepasst"), toggle = stream) }
         item { SetSection(tr("Ton")) }
-        item { SetRow(tr("Ton durchreichen"), { pass = !pass; PlayerSettings.setPassthrough(ctx, pass) }, subtitle = tr("Dolby und DTS unverändert an AV-Receiver oder Soundbar"), toggle = pass) }
+        item { SetRow(tr("Ton durchreichen"), { pass = !pass; PlayerSettings.setPassthrough(ctx, pass) },
+            subtitle = tr("Dolby und DTS unverändert an AV-Receiver oder Soundbar"), toggle = pass) }
         item {
             SetRow(tr("Ausgang"), { env.open(MediaRoute.Settings("output")) }, subtitle = tr("HDMI (eARC) oder optisch (S/PDIF)"),
                 value = outputName(output), chevron = true)
+        }
+    }
+}
+
+/** Fernzugriff: Download am Fernseher, Upload am Server (◀ ▶), Messen – daraus rechnet der Player unterwegs. */
+@Composable
+private fun RemotePage(env: MediaEnv) {
+    val ctx = LocalContext.current
+    var down by remember { mutableIntStateOf(PlayerSettings.netDown(ctx)) }
+    var up by remember { mutableIntStateOf(PlayerSettings.netUp(ctx)) }
+    var measured by remember { mutableFloatStateOf(PlayerSettings.netMeasured(ctx)) }
+    var measuring by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val steps = PlayerSettings.NET_STEPS
+    fun stepOf(v: Int, dir: Int): Int {
+        val i = steps.indexOfFirst { it >= v }.let { if (it < 0) steps.lastIndex else it }
+        return steps[(i + dir).coerceIn(0, steps.lastIndex)]
+    }
+    fun mbit(v: Int) = if (v == 0) tr("Nicht eingetragen") else "$v Mbit/s"
+    fun adjust(get: () -> Int, set: (Int) -> Unit) = Modifier.onPreviewKeyEvent { ev ->
+        if (ev.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (ev.key) {
+            androidx.compose.ui.input.key.Key.DirectionLeft -> { set(stepOf(get(), -1)); true }
+            androidx.compose.ui.input.key.Key.DirectionRight -> { set(stepOf(get(), 1)); true }
+            else -> false
+        }
+    }
+    SetPage(tr("Fernzugriff"), tr("Für Filme, wenn der Fernseher nicht im Heimnetz des Servers ist")) { first ->
+        item { SetSection(tr("Hier am Fernseher")) }
+        item {
+            SetRow(tr("Download"), {}, Modifier.focusRequester(first).then(adjust({ down }) { down = it; PlayerSettings.setNetDown(ctx, it) }),
+                subtitle = tr("◀ ▶ ändern"), icon = Icons.Outlined.Download, value = "◀  " + mbit(down) + "  ▶")
+        }
+        item { SetSection(tr("Am Server (zu Hause)")) }
+        item {
+            SetRow(tr("Upload"), {}, adjust({ up }) { up = it; PlayerSettings.setNetUp(ctx, it) },
+                subtitle = tr("Begrenzt, wie schnell der Server nach außen senden kann"), icon = Icons.Outlined.Upload, value = "◀  " + mbit(up) + "  ▶")
+        }
+        item {
+            SetRow(tr("Jetzt messen"), {
+                if (measuring) return@SetRow
+                measuring = true; failed = false
+                scope.launch {
+                    val r = env.source.measureSpeed()
+                    measuring = false
+                    // Gemessener Wert wird gleich als Download übernommen (mit ◀ ▶ weiter änderbar)
+                    if (r == null) failed = true else {
+                        measured = r; PlayerSettings.setNetMeasured(ctx, r)
+                        // Im Heimnetz misst das nur das lokale Netz – dann nicht als Internet-Download übernehmen
+                        if (!env.source.serverLabel().second) { down = r.toInt().coerceAtLeast(1); PlayerSettings.setNetDown(ctx, down) }
+                    }
+                }
+            }, subtitle = when {
+                measuring -> tr("Messe die Verbindung zum Server …")
+                failed -> tr("Messen hat nicht geklappt")
+                measured > 0f && env.source.serverLabel().second -> tr("Gemessen: %d Mbit/s im Heimnetz – für unterwegs bitte unterwegs messen oder von Hand eintragen").format(measured.toInt())
+                measured > 0f -> tr("Gemessen: %d Mbit/s · als Download übernommen").format(measured.toInt())
+                else -> tr("Testet die Verbindung zum Server")
+            }, icon = Icons.Outlined.Speed)
+        }
+        item {
+            val usable = listOf(down, up).filter { it > 0 }.minOrNull()?.let { it * 8 / 10 } ?: 0
+            Text(
+                if (usable == 0) tr("Noch keine Werte: Unterwegs startet jeder Film im Original, bei Stocken kommt ein Vorschlag.")
+                else tr("Unterwegs nutzbar: ca. %d Mbit/s. Filme bis dahin laufen im Original. Ist ein Film größer, schlägt der Player vor dem Start eine passende Qualität vor.").format(usable),
+                color = Color.White, fontSize = 12.sp, lineHeight = 17.sp,
+                modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(MediaUi.Orange.copy(alpha = 0.14f)).border(1.dp, MediaUi.Orange.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp))
         }
     }
 }
@@ -372,8 +465,8 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize().padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp)) {
-        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(MediaUi.Bg.copy(alpha = 0.55f))
-            .mediaGlass(RoundedCornerShape(20.dp)).trapFocus().padding(18.dp)) {
+        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+            .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(info?.name ?: env.source.serverLabel().first ?: tr("Server"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 val n = sessions?.size

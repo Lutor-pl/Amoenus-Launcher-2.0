@@ -69,6 +69,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -337,7 +338,7 @@ class PlayerActivity : ComponentActivity() {
         var bwBuffer by remember { mutableStateOf<Float?>(null) }
         var bwOpen by remember { mutableStateOf(false) }
         val bwLocal = remember { plex.serverIsLocal }
-        LaunchedEffect(osd) { if (!osd) bwOpen = false }
+        // Das Datenfluss-Fenster bleibt stehen, auch wenn die Leiste verschwindet – nur die Kachel schließt es wieder
         LaunchedEffect(s) {
             // Gemessen wird, was dieser Prozess wirklich aus dem Netz empfängt – unabhängig vom Player
             // (Media3 meldet bei Direct Play nichts, weil der Film ein einziger Download ohne Ende ist).
@@ -386,6 +387,14 @@ class PlayerActivity : ComponentActivity() {
             s.kbps = q
             s.startAt(pos)
             stalls = 0; stallSince = 0; suggestQuality = null
+        }
+
+        // Fernzugriff: Ist der Film größer als die Leitung hergibt, vor dem Start eine passende Qualität vorschlagen
+        LaunchedEffect(s) {
+            val usable = PlayerSettings.remoteUsableKbps(ctx)
+            val orig = s.info.media.bitrate ?: 0
+            if (usable > 0 && orig > usable && s.kbps == 0 && !withContext(Dispatchers.IO) { plex.serverIsLocal })
+                suggestQuality = PlayerSettings.QUALITIES.filter { it in 1..usable }.maxOrNull() ?: PlayerSettings.QUALITIES.last()
         }
 
         // Zustand des Players abfragen (4× pro Sekunde)
@@ -529,17 +538,20 @@ class PlayerActivity : ComponentActivity() {
         ) {
             if (buffering && seekTarget == null) MediaSpinner(Modifier.align(Alignment.Center), 56.dp)
 
+            // Datenfluss-Fenster: über der Leiste, solange sie sichtbar ist, sonst unten rechts in der Ecke
+            if (bwOpen) Box(Modifier.fillMaxSize()) {
+                BandwidthPanel(bwHistory, bwNow, bwStream, bwBuffer, bwLocal, s.transcodeSession != null,
+                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (!osd) 28.dp else if (chaptersOpen) 210.dp else 150.dp))
+            }
             AnimatedVisibility(osd || seekTarget != null, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize()) {
                     TopBar(s, position, duration, Modifier.align(Alignment.TopCenter))
-                    if (bwOpen) BandwidthPanel(bwHistory, bwNow, bwStream, bwBuffer, bwLocal, s.transcodeSession != null,
-                        Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (chaptersOpen) 210.dp else 150.dp))
                     Box(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
                             .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 18.dp)
                     ) {
-                        Column(Modifier.fillMaxWidth().mediaGlass(RoundedCornerShape(20.dp))
+                        Column(Modifier.fillMaxWidth().smokeGlass(RoundedCornerShape(20.dp))
                             .focusProperties { canFocus = menu == Menu.None && suggestQuality == null }.focusGroup()
                             .padding(horizontal = 18.dp, vertical = 10.dp)) {
                             ProgressLine(seekTarget ?: position, duration, seekTarget != null, intro, credits, onSeek = { seekBy(it) })
@@ -847,8 +859,8 @@ class PlayerActivity : ComponentActivity() {
     /** Aufgeklapptes Detail: Verlauf, Film-Bitrate (gestrichelt), Puffer, Verbindung. */
     @Composable
     private fun BandwidthPanel(history: List<Float>, now: Long?, stream: Long?, buffer: Float?, local: Boolean, transcoded: Boolean, modifier: Modifier) {
-        Column(modifier.width(300.dp).clip(RoundedCornerShape(16.dp)).background(MediaUi.Bg.copy(alpha = 0.72f))
-            .mediaGlass(RoundedCornerShape(16.dp)).padding(14.dp)) {
+        Column(modifier.width(300.dp).clip(RoundedCornerShape(16.dp))
+            .smokeGlass(RoundedCornerShape(16.dp), density = 0.72f).padding(14.dp)) {
             Text(tr("Datenfluss vom Server"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Sparkline(history, MediaUi.Orange, stream?.let { it / 1_000_000f }, Modifier.fillMaxWidth().height(48.dp))
@@ -872,7 +884,7 @@ class PlayerActivity : ComponentActivity() {
     private fun MenuPanel(content: @Composable ColumnScope.() -> Unit) {
         Column(
             Modifier.padding(28.dp).fillMaxHeight().width(360.dp)
-                .clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.72f)).mediaGlass(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(22.dp)).smokeGlass(RoundedCornerShape(22.dp), density = 0.8f)
                 .trapFocus().padding(vertical = 24.dp, horizontal = 16.dp),
             content = content,
         )
@@ -986,7 +998,7 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun NextCard(n: PlexMediaItem, countdown: Int, modifier: Modifier, focus: FocusRequester, onPlay: () -> Unit, onDismiss: () -> Unit) {
-        Column(modifier.width(400.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.35f)).trapFocus().padding(18.dp)) {
+        Column(modifier.width(400.dp).smokeGlass(RoundedCornerShape(18.dp), density = 0.8f).trapFocus().padding(18.dp)) {
             Kicker(tr("Nächste Folge in %d s").format(countdown))
             Spacer(Modifier.height(6.dp))
             Text(n.episodeLine ?: n.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1002,7 +1014,7 @@ class PlayerActivity : ComponentActivity() {
     private fun SuggestCard(kbps: Int, modifier: Modifier, onAccept: () -> Unit, onDecline: () -> Unit) {
         val f = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
-        Column(modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.4f)).trapFocus().padding(20.dp)) {
+        Column(modifier.width(560.dp).smokeGlass(RoundedCornerShape(18.dp), density = 0.8f).trapFocus().padding(20.dp)) {
             Text(tr("Die Wiedergabe stockt."), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Text(tr("Auf %s umwandeln lassen? Das Bild wird etwas schlechter, läuft aber flüssig.").format(PlayerSettings.qualityName(kbps)),
                 color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
@@ -1018,7 +1030,7 @@ class PlayerActivity : ComponentActivity() {
         val f = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-            Column(Modifier.width(560.dp).mediaGlass(RoundedCornerShape(18.dp)).trapFocus().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(560.dp).smokeGlass(RoundedCornerShape(18.dp), density = 0.8f).trapFocus().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(text, color = Color.White, fontSize = 18.sp)
                 Spacer(Modifier.height(20.dp))
                 GlassChip(tr("Zurück"), onClose, modifier = Modifier.focusRequester(f))

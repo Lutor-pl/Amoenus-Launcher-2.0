@@ -137,6 +137,8 @@ interface MediaSource {
     suspend fun serverStats(): ServerStats? = null
     /** Laufende Wiedergaben auf dem aktiven Server, null = nicht verfügbar. */
     suspend fun serverSessions(): List<ServerSession>? = null
+    /** Geschwindigkeit vom Server zu diesem Gerät messen (Mbit/s), null = nicht möglich. */
+    suspend fun measureSpeed(): Float? = null
 }
 
 /** Eintrag im Verlauf: Titel und Zeitpunkt (ms). */
@@ -310,6 +312,39 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
             val item = full[o.s("ratingKey")] ?: runCatching { PlexMediaItem.fromJson(o) }.getOrNull() ?: return@mapNotNull null
             HistoryEntry(item, o.optLong("viewedAt") * 1000)
         }
+    }
+
+    override suspend fun measureSpeed(): Float? = io {
+        engine.ensureServer()
+        // Ein Stück eines Films laden (höchstens ~8 s bzw. 40 MB) und daraus die Rate berechnen
+        val sections = container("/library/sections")?.optJSONArray("Directory") ?: return@io null
+        var partKey: String? = null
+        for (i in 0 until sections.length()) {
+            val sec = sections.optJSONObject(i) ?: continue
+            if (sec.optString("type") != "movie") continue
+            val md = container("/library/sections/${sec.optString("key")}/all?type=1&sort=addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=1")
+                ?.optJSONArray("Metadata")?.optJSONObject(0) ?: continue
+            partKey = md.optJSONArray("Media")?.optJSONObject(0)?.optJSONArray("Part")?.optJSONObject(0)?.s("key")
+            if (partKey != null) break
+        }
+        val key = partKey ?: return@io null
+        val c = URL("${engine.serverUrl}$key?X-Plex-Token=${enc(engine.accessToken)}").openConnection() as HttpURLConnection
+        c.connectTimeout = 8_000; c.readTimeout = 8_000
+        c.setRequestProperty("Range", "bytes=0-${40L * 1024 * 1024}")
+        try {
+            val buf = ByteArray(64 * 1024); var total = 0L
+            val inp = c.inputStream
+            // Anlauf (erste Bytes) nicht mitzählen
+            val first = inp.read(buf); if (first <= 0) return@io null
+            val t0 = System.nanoTime()
+            while (true) {
+                val n = inp.read(buf); if (n <= 0) break
+                total += n
+                if (System.nanoTime() - t0 > 8_000_000_000L) break
+            }
+            val sec = (System.nanoTime() - t0) / 1e9
+            if (sec <= 0.2) null else (total * 8 / sec / 1_000_000).toFloat()
+        } finally { c.disconnect() }
     }
 
     override suspend fun serverStats(): ServerStats? = io {

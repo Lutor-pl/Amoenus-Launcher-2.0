@@ -85,6 +85,15 @@ fun Modifier.mediaGlass(shape: Shape = MediaUi.Panel, strength: Float = 1f): Mod
     }
     .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.12f))), shape)
 
+/** Rauchglas für die Bedienleiste im Player: dunkel getönt, der Film schimmert nur noch ruhig durch. */
+fun Modifier.smokeGlass(shape: Shape = MediaUi.Panel, density: Float = 0.56f): Modifier = this
+    .clip(shape)
+    .drawBehind {
+        drawRect(Color(0xFF0A0D11).copy(alpha = density))
+        drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.10f), 0.4f to Color.White.copy(alpha = 0.03f)))
+    }
+    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.10f))), shape)
+
 /** Glasknopf: ausgewählt fast weiß mit dunkler Schrift (wie „Aktualisieren“ und die Fenster-Zeilen). */
 @Composable
 fun GlassChip(

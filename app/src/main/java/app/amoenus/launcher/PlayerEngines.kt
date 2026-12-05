@@ -180,12 +180,22 @@ object PlayerSettings {
     /** Höchstqualität unterwegs in kbit/s; 0 = Original (erst Original, bei Stocken kommt ein Vorschlag). */
     fun remoteMax(c: Context) = sp(c).getInt("remote_max", 0)
     fun setRemoteMax(c: Context, v: Int) = sp(c).edit().putInt("remote_max", v).apply()
-    fun directPlay(c: Context) = sp(c).getBoolean("direct_play", true)
+    fun directPlay(@Suppress("UNUSED_PARAMETER") c: Context) = true  // immer zuerst Original
     fun setDirectPlay(c: Context, v: Boolean) = sp(c).edit().putBoolean("direct_play", v).apply()
-    fun directStream(c: Context) = sp(c).getBoolean("direct_stream", true)
+    fun directStream(@Suppress("UNUSED_PARAMETER") c: Context) = true  // beim Umwandeln Bild unverändert lassen
     fun setDirectStream(c: Context, v: Boolean) = sp(c).edit().putBoolean("direct_stream", v).apply()
+    /** Fernzugriff: Download am Fernseher und Upload am Server in Mbit/s (0 = nicht eingetragen). */
+    val NET_STEPS = listOf(0, 5, 10, 16, 25, 32, 40, 50, 75, 100, 150, 200, 250, 300, 500, 1000)
+    fun netDown(c: Context) = sp(c).getInt("net_down", 0)
+    fun setNetDown(c: Context, v: Int) = sp(c).edit().putInt("net_down", v).apply()
+    fun netUp(c: Context) = sp(c).getInt("net_up", 0)
+    fun setNetUp(c: Context, v: Int) = sp(c).edit().putInt("net_up", v).apply()
+    fun netMeasured(c: Context) = sp(c).getFloat("net_measured", 0f)
+    fun setNetMeasured(c: Context, v: Float) = sp(c).edit().putFloat("net_measured", v).apply()
+    /** Unterwegs nutzbar (kbit/s): 80 % der langsameren Leitung, 0 = unbekannt. */
+    fun remoteUsableKbps(c: Context): Int = listOf(netDown(c), netUp(c)).filter { it > 0 }.minOrNull()?.let { it * 800 } ?: 0
     /** Nie umwandeln – auch kein Vorschlag bei Stocken. */
-    fun forceDirectPlay(c: Context) = sp(c).getBoolean("force_direct", false)
+    fun forceDirectPlay(@Suppress("UNUSED_PARAMETER") c: Context) = false  // bei Stocken nur ein Vorschlag
     fun setForceDirectPlay(c: Context, v: Boolean) = sp(c).edit().putBoolean("force_direct", v).apply()
     /** Tonausgang: "auto", "hdmi" oder "optical" (nur Android-Player; mpv nutzt den Ausgang des Fernsehers). */
     fun audioOutput(c: Context): String = sp(c).getString("audio_output", "auto")!!

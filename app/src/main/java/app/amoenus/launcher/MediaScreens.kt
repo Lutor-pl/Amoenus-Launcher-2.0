@@ -197,7 +197,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                 }
             }
             SideMenu(
-                sections.orEmpty(), top, menuOpen,
+                env, sections.orEmpty(), top, menuOpen,
                 canEnter = { menuOpen || System.currentTimeMillis() - leftAt[0] < 700 },
                 onOpenChange = { menuOpen = it },
                 onPick = { open(it) },
@@ -206,39 +206,77 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
     }
 }
 
-private val MenuCollapsed = 76.dp
+private val MenuCollapsed = 64.dp
 /** Aufgeklappt nur so breit wie die Schrift – mit gleichem Abstand links und rechts. */
-private val MenuExpanded = 214.dp
+private val MenuExpanded = 236.dp
 
 // ================================================================================== Seitenmenü
 
 @Composable
-private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boolean, canEnter: () -> Boolean,
+private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaRoute, open: Boolean, canEnter: () -> Boolean,
                      onOpenChange: (Boolean) -> Unit, onPick: (MediaRoute) -> Unit) {
-    val width by animateDpAsState(if (open) MenuExpanded else MenuCollapsed, tween(180), label = "menu")
+    // Profil und seine Einstellungen öffnen sich im selben Fenster (Stapel: "account", "users", …)
+    val pages = remember { mutableStateListOf<String>() }
+    val switchAt = remember { longArrayOf(0L) }
+    LaunchedEffect(open) { if (!open) pages.clear() }
+    LaunchedEffect(env.refreshTick) { pages.clear() }
+    val page = pages.lastOrNull()
+    val panelWidth = when (page) { null -> MenuExpanded; "account" -> 360.dp; else -> 480.dp }
+    val width by animateDpAsState(if (open) panelWidth else MenuCollapsed, tween(180), label = "menu")
+    fun push(p: String) { switchAt[0] = System.currentTimeMillis(); pages.add(p) }
+    fun pop() { switchAt[0] = System.currentTimeMillis(); if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
+    val panelEnv = remember(env) {
+        MediaEnv(env.source, env.images, env.actions, { r ->
+            // Unterseiten bleiben im Fenster; die große Server-Übersicht öffnet als eigene Seite
+            if (r is MediaRoute.Settings && !r.page.startsWith("server:")) push(r.page) else env.open(r)
+        }, env.setBackdrop, env.memory, env.refreshTick, env.cache, env.reset)
+    }
     val currentKey = when (current) {
         is MediaRoute.Detail -> null
         else -> current.id
     }
     val entries = buildList {
-        add(Triple(MediaRoute.Search as MediaRoute, tr("Suche"), Icons.Outlined.Search))
-        add(Triple(MediaRoute.Home as MediaRoute, tr("Startseite"), Icons.Outlined.Home))
-        add(Triple(MediaRoute.Watchlist as MediaRoute, tr("Watchlist"), Icons.Outlined.BookmarkBorder))
-        add(Triple(MediaRoute.History as MediaRoute, tr("Verlauf"), Icons.Outlined.History))
-        sections.forEach { add(Triple(MediaRoute.Section(it) as MediaRoute, it.title, if (it.isShows) Icons.Outlined.Tv else Icons.Outlined.Movie)) }
+        add(Triple(MediaRoute.Search as MediaRoute, tr("Suche"), MediaGlyph.Search))
+        add(Triple(MediaRoute.Home as MediaRoute, tr("Startseite"), MediaGlyph.Home))
+        add(Triple(MediaRoute.Watchlist as MediaRoute, tr("Watchlist"), MediaGlyph.Watchlist))
+        add(Triple(MediaRoute.History as MediaRoute, tr("Verlauf"), MediaGlyph.History))
+        sections.forEach { add(Triple(MediaRoute.Section(it) as MediaRoute, it.title, if (it.isShows) MediaGlyph.Shows else MediaGlyph.Movies)) }
     }
     Box(Modifier.fillMaxHeight().width(width)) {
-        if (open) Box(Modifier.fillMaxHeight().width(MenuExpanded).background(MediaUi.Bg.copy(alpha = 0.55f)).mediaGlass(RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp)).background(Color.Black.copy(alpha = 0.35f)))
-        Column(
-            Modifier.fillMaxHeight().width(width).padding(vertical = 28.dp, horizontal = 12.dp)
-                .onFocusChanged { onOpenChange(it.hasFocus) },
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        // Aufgeklappt: schwebendes Rauchglas-Fenster mit Abstand zum Rand
+        if (open) Box(Modifier.padding(start = 14.dp, top = 18.dp, bottom = 18.dp).fillMaxHeight().width(width - 14.dp)
+            .smokeGlass(RoundedCornerShape(20.dp), density = 0.9f))
+        if (open && page != null) Box(
+            Modifier.fillMaxHeight().width(width).padding(start = 26.dp, end = 12.dp, top = 30.dp, bottom = 30.dp)
+                .onFocusChanged { if (it.hasFocus || System.currentTimeMillis() - switchAt[0] > 600) onOpenChange(it.hasFocus) }
+                .onKeyEvent { e ->
+                    if (e.key != Key.Back) return@onKeyEvent false
+                    if (e.type == KeyEventType.KeyUp) pop()
+                    true
+                }
         ) {
-            ProfileTile(open, current.id == MediaRoute.Account.id, canEnter) { onPick(MediaRoute.Account) }
-            Spacer(Modifier.height(10.dp))
-            entries.forEachIndexed { i, (route, label, icon) ->
-                if (i == 3) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = if (open) 0.18f else 0f)))
-                MenuItem(label, icon, open, selected = route.id == currentKey, canEnter = canEnter) { onPick(route) }
+            key(page) {
+                CompositionLocalProvider(LocalMedia provides panelEnv, LocalEmbeddedPage provides true) {
+                    if (page == "account") AccountPage(panelEnv) else SettingsPage(panelEnv, page)
+                }
+            }
+        }
+        if (page == null) Column(
+            Modifier.fillMaxHeight().width(width)
+                .padding(start = if (open) 24.dp else 8.dp, end = if (open) 10.dp else 8.dp, top = 34.dp, bottom = 34.dp)
+                .onFocusChanged { if (it.hasFocus || System.currentTimeMillis() - switchAt[0] > 600) onOpenChange(it.hasFocus) },
+            // Eingeklappt nur Profilbild und Häuschen, mittig am linken Rand
+            verticalArrangement = if (open) Arrangement.spacedBy(2.dp) else Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+            horizontalAlignment = if (open) Alignment.Start else Alignment.CenterHorizontally,
+        ) {
+            key("profile") { ProfileTile(open, current.id == MediaRoute.Account.id, canEnter) { push("account") } }
+            if (open) Spacer(Modifier.height(10.dp))
+            entries.forEachIndexed { i, (route, label, glyph) ->
+                key(route.id) {
+                    if (open && i == 4) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.16f)))
+                    if (open || route == MediaRoute.Home)
+                        MenuItem(label, glyph, open, selected = route.id == currentKey, canEnter = canEnter) { onPick(route) }
+                }
             }
         }
     }
@@ -257,11 +295,11 @@ private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Bo
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Row(
-        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp))
+        Modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(46.dp)).height(46.dp).clip(RoundedCornerShape(14.dp))
             .background(if (focused) MediaUi.Focus else Color.Transparent)
             .focusProperties { canFocus = focused || canEnter() }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Avatar(account?.title, 30.dp, focused, account?.thumb)
@@ -274,23 +312,23 @@ private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Bo
 }
 
 @Composable
-private fun MenuItem(label: String, icon: ImageVector, expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, onClick: () -> Unit) {
+private fun MenuItem(label: String, glyph: MediaGlyph, expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val fg = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White
     Row(
-        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
+        Modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(44.dp)).height(40.dp).clip(RoundedCornerShape(11.dp))
             .background(if (focused) MediaUi.Focus else Color.Transparent)
             // Fokus kommt nur mit ◀ hinein – nicht, wenn beim Seitenwechsel die gewählte Kachel verschwindet
             .focusProperties { canFocus = focused || canEnter() }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = if (expanded) 12.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, label, tint = fg, modifier = Modifier.size(22.dp))
+        MediaIcon(glyph, if (focused) MediaUi.FocusText else Color.White, Modifier.size(22.dp))
         if (expanded) {
-            Spacer(Modifier.width(14.dp))
-            Text(label, color = fg, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(13.dp))
+            Text(label, color = fg, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -570,7 +608,7 @@ private fun RecommendedTab(section: PlexSection) {
 @Composable
 private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory) {
     val env = LocalMedia.current
-    Box(Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(230.dp).mediaGlass(RoundedCornerShape(20.dp))) {
+    Box(Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(230.dp).smokeGlass(RoundedCornerShape(20.dp))) {
         Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
             PlexImage(env.images, item.backdropImage, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
         }
@@ -880,7 +918,7 @@ private fun DialogFrame(width: Dp, onClose: () -> Unit, content: @Composable Col
             .onPreviewKeyEvent { e -> if (e.key == Key.Back) { if (e.type == KeyEventType.KeyUp) onClose(); true } else false },
         contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.width(width).clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.86f)).mediaGlass(RoundedCornerShape(22.dp))
+        Column(Modifier.width(width).clip(RoundedCornerShape(22.dp)).smokeGlass(RoundedCornerShape(22.dp), density = 0.86f)
             .trapFocus().padding(22.dp), content = content)
     }
 }

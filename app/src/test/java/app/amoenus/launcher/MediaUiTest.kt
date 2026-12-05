@@ -288,6 +288,28 @@ class MediaUiTest {
         shot("22-menue-profil")
     }
 
+    @Test fun profileInSideWindow() {
+        start()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        keys("L", "L", "L", "L", "L", "L", "L", "L", "L", "U", "U", "U", "U", "U", "U")
+        keys("OK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("30-profil-im-fenster")
+        keys("D", "D", "D", "OK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("31-ton-im-fenster")
+        keys("BACK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("32-zurueck-profil")
+        keys("D", "D", "OK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("33-video-audio-fenster")
+        keys("OK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("R", "R", "R", "R")
+        shot("34-fernzugriff")
+    }
+
     @Test fun search() {
         start(MediaRoute.Search)
         shot("12-suche-leer")
