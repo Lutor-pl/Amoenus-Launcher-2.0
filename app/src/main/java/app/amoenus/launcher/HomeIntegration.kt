@@ -47,4 +47,24 @@ object HomeIntegration {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
     }
 
+    /**
+     * Schaltet die Bedienungshilfe „Amoenus Home-Taste“ selbst wieder ein, falls sie aus ist – z. B. nach einem
+     * Update, bei dem das System sie abschaltet. Geht nur mit WRITE_SECURE_SETTINGS (einmalig per ADB:
+     * `pm grant app.amoenus.launcher android.permission.WRITE_SECURE_SETTINGS`), sonst passiert nichts.
+     * Andere eingeschaltete Bedienungshilfen bleiben erhalten.
+     */
+    fun ensureServiceEnabled(context: Context): Boolean {
+        if (isServiceEnabled(context)) return true
+        if (context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != PackageManager.PERMISSION_GRANTED) return false
+        return runCatching {
+            val cr = context.contentResolver
+            val me = ComponentName(context, HomeButtonService::class.java).flattenToString()
+            val old = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            val list = old.split(':').filter { it.isNotBlank() } + me
+            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list.joinToString(":"))
+            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            isServiceEnabled(context)
+        }.getOrDefault(false)
+    }
+
 }

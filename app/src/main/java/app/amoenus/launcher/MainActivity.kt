@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
                     val scope = rememberCoroutineScope()
                     // Bei jeder Rückkehr neu prüfen (z. B. nach dem Einschalten der Bedienungshilfe)
                     val isDefault = remember(state.refreshTick) { HomeIntegration.isDefaultLauncher(this) }
-                    val serviceOn = remember(state.refreshTick) { HomeIntegration.isServiceEnabled(this) }
+                    val serviceOn = remember(state.refreshTick) { HomeIntegration.ensureServiceEnabled(this) }
                     var menuApp by remember { mutableStateOf<AppEntry?>(null) }
                     var menuFromSettings by remember { mutableStateOf(false) }
                     var reorderPkg by remember { mutableStateOf<String?>(null) }
