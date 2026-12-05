@@ -182,6 +182,15 @@ class MediaUiTest {
         shot("04-serien-empfehlungen")
     }
 
+    @Test fun moviesHdFortsetzen() {
+        start(MediaRoute.Section(PlexSection("1", "Filme HD", "movie")), FakeSource())
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        shot("44-filme-hd-empfehlung")
+        keys("D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("45-filme-hd-fortsetzen-vorschau")
+    }
+
     @Test fun moviesRecommended() {
         start(MediaRoute.Section(PlexSection("2", "Filme DVD", "movie")), FakeSource(movieProgress = false))
         rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
