@@ -144,6 +144,8 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
     val leftAt = remember { longArrayOf(0L) }
     /** Zeitpunkt des letzten Seitenwechsels im Seitenfenster (Profil, Server …). */
     val menuSwitchAt = remember { longArrayOf(0L) }
+    /** Zeitpunkt des letzten ▶ – nur damit verlässt man das Menü in den Inhalt. */
+    val rightAt = remember { longArrayOf(0L) }
     val top = stack.last()
 
     fun open(r: MediaRoute) {
@@ -174,6 +176,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
             Modifier.fillMaxSize()
                 .onPreviewKeyEvent { e ->
                     if (e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown) leftAt[0] = System.currentTimeMillis()
+                    if (e.key == Key.DirectionRight && e.type == KeyEventType.KeyDown) rightAt[0] = System.currentTimeMillis()
                     false
                 }
                 // Zurück erst hier behandeln, wenn kein Fenster (Dialog) davor es schon genommen hat
@@ -188,8 +191,9 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
             // im Menü kurz verloren geht (z. B. während eine Liste lädt)
             Box(Modifier.fillMaxSize().padding(start = MenuCollapsed).focusRequester(contentFocus)
                 .onFocusChanged {
-                    // Während das Seitenfenster die Seite wechselt, kann die Auswahl kurz im Inhalt landen – dann nicht schließen
-                    if (it.hasFocus && menuOpen && System.currentTimeMillis() - menuSwitchAt[0] > 700) menuOpen = false
+                    // Nur ▶ führt aus dem Menü in den Inhalt. Landet die Auswahl sonst kurz dort (Seitenwechsel, Laden einer
+                    // Liste), bleibt das Menü offen und die Seite im Fenster holt sie zurück.
+                    if (it.hasFocus && menuOpen && System.currentTimeMillis() - rightAt[0] < 800) menuOpen = false
                 }) {
                 when {
                     failed -> ServerError { loadTick++ }
@@ -229,7 +233,9 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
                      onOpenChange: (Boolean) -> Unit, onPick: (MediaRoute) -> Unit) {
     // Profil und seine Einstellungen öffnen sich im selben Fenster (Stapel: "account", "users", …)
     val pages = remember { mutableStateListOf<String>() }
-    LaunchedEffect(open) { if (!open) pages.clear() }
+    /** Welche Zeile je Fensterseite zuletzt gewählt war – Zurück landet wieder dort. */
+    val panelMemory = remember { HashMap<String, String>() }
+    LaunchedEffect(open) { if (!open) { pages.clear(); panelMemory.clear() } }
     LaunchedEffect(env.refreshTick) { pages.clear() }
     val page = pages.lastOrNull()
     // Alle Fenster so schmal wie das Hauptmenü – nur die Server-Übersicht nimmt die ganze Breite
@@ -275,7 +281,7 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
                 }
         ) {
             key(page) {
-                CompositionLocalProvider(LocalMedia provides panelEnv, LocalEmbeddedPage provides true) {
+                CompositionLocalProvider(LocalMedia provides panelEnv, LocalEmbeddedPage provides true, LocalPanelMemory provides panelMemory, LocalPanelPage provides page) {
                     if (page == "account") AccountPage(panelEnv) else SettingsPage(panelEnv, page)
                 }
             }
@@ -488,20 +494,44 @@ private fun MediaEnv.openItem(item: PlexMediaItem) {
     } else open(MediaRoute.Detail(item))
 }
 
+/** Für die Reihen behalten wir das normale Mitscrollen (nur senkrecht wird eingerastet). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private val LocalRowSpec = staticCompositionLocalOf<androidx.compose.foundation.gestures.BringIntoViewSpec?> { null }
+
+/**
+ * Senkrechte Liste aus Reihen, die beim Wechseln der Reihe immer an derselben Stelle einrastet: Die gewählte Reihe
+ * steht oben, die Reihe darüber verschwindet ganz – nichts springt mehr hin und her.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedRows(content: @Composable () -> Unit) {
+    val default = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val top = with(androidx.compose.ui.platform.LocalDensity.current) { 62.dp.toPx() }
+    val spec = remember(top) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - top
+        }
+    }
+    CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec, LocalRowSpec provides default) { content() }
+}
+
 /** Reihe aus Postern oder Querformat-Kacheln. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory, rowKey: String, landscape: Boolean, onFocusItem: (PlexMediaItem) -> Unit,
                     onClick: (PlexMediaItem) -> Unit) {
     if (items.isEmpty()) return
     Column {
         RowTitle(title)
-        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (LocalRowSpec.current ?: androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 26.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             items(items, key = { it.ratingKey ?: it.key }) { it ->
                 val k = "$rowKey/${it.ratingKey}"
                 if (landscape) LandscapeCard(it, 232.dp, it.displayTitle, it.episodeLine ?: it.remainingMinutes?.let { r -> tr("noch %s").format(formatMinutes(r)) },
                     Modifier.remembered(mem, k), onFocus = { onFocusItem(it) }) { onClick(it) }
                 else PosterCard(it, 116.dp, Modifier.remembered(mem, k), onFocus = { onFocusItem(it) }) { onClick(it) }
             }
+        }
         }
     }
 }
@@ -540,7 +570,7 @@ private fun HomePage(sections: List<PlexSection>) {
     Column(Modifier.fillMaxSize()) {
         Hero(focusedItem, Modifier.fillMaxHeight(0.36f))
         if (cont == null) Box(Modifier.fillMaxWidth().weight(1f)) { MediaSpinner(Modifier.align(Alignment.Center)) }
-        else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        else PinnedRows { LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "cont") {
                 ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { focusedItem = it }) { env.openItem(it) }
             }
@@ -550,7 +580,7 @@ private fun HomePage(sections: List<PlexSection>) {
                         onFocusItem = { focusedItem = it }) { env.openItem(it) }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -611,7 +641,7 @@ private fun RecommendedTab(section: PlexSection) {
     LaunchedEffect(rec) { env.setBackdrop(rec?.backdropImage) }
     LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/play") } }
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
-    LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    PinnedRows { LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         rec?.let { r ->
             item(key = "rec") { RecommendationCard(r, mem) }
         }
@@ -621,7 +651,7 @@ private fun RecommendedTab(section: PlexSection) {
         item(key = "recent") {
             ItemRow(tr("Zuletzt hinzugefügt"), recent.orEmpty(), mem, "recent", landscape = false, onFocusItem = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
         }
-    }
+    } }
 }
 
 /** Große Empfehlungs-Kachel oben auf der Mediathek-Seite. */
@@ -1192,13 +1222,13 @@ private fun SearchPage() {
         when {
             r == null -> Text(tr("Mindestens zwei Buchstaben eingeben."), color = MediaUi.Dim, fontSize = 14.sp, modifier = Modifier.padding(start = 74.dp))
             r.isEmpty() && !searching -> Text(tr("Nichts gefunden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 74.dp))
-            else -> LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            else -> PinnedRows { LazyColumn(contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(r, key = { _, h -> h.id }) { _, h ->
                     ItemRow(h.title, h.items, mem, "s-${h.id}", landscape = h.id == "episode", onFocusItem = { env.setBackdrop(it.backdropImage) }) { item ->
                         env.openItem(item)
                     }
                 }
-            }
+            } }
         }
     }
 }

@@ -164,12 +164,14 @@ class PlayerActivity : ComponentActivity() {
         var frame: VideoFrame? = null
         var fit by mutableStateOf(VideoFit.Original)
         var zoom by mutableFloatStateOf(1f)
+        var zoomX by mutableFloatStateOf(1f)
+        var zoomY by mutableFloatStateOf(1f)
         /** Wann zuletzt geladen/gesprungen wurde – Puffern direkt danach zählt nicht als Stocken. */
         var settleAt = System.currentTimeMillis()
 
         init {
-            val (f, z) = PlayerSettings.titleFit(this@PlayerActivity, info.titleKey)
-            fit = f; zoom = z
+            val t = PlayerSettings.titleFit(this@PlayerActivity, info.titleKey)
+            fit = t.fit; zoom = t.zoom; zoomX = t.zoomX; zoomY = t.zoomY
         }
 
         fun position(): Long = baseMs + engine.positionMs
@@ -197,8 +199,8 @@ class PlayerActivity : ComponentActivity() {
         }
 
         fun applyFit() {
-            frame?.let { it.fit = fit; it.zoom = zoom }
-            PlayerSettings.setTitleFit(this@PlayerActivity, info.titleKey, fit, zoom)
+            frame?.let { it.fit = fit; it.zoom = zoom; it.zoomX = zoomX; it.zoomY = zoomY }
+            PlayerSettings.setTitleFit(this@PlayerActivity, info.titleKey, fit, zoom, zoomX, zoomY)
         }
 
         fun report(state: String) {
@@ -270,7 +272,7 @@ class PlayerActivity : ComponentActivity() {
                 key(viewKey) {
                     AndroidView(factory = { ctx ->
                         VideoFrame(ctx, cur.engine.createSurface(ctx), cur.engine.createOverlay(ctx)).also { f ->
-                            cur.frame = f; f.fit = cur.fit; f.zoom = cur.zoom
+                            cur.frame = f; f.fit = cur.fit; f.zoom = cur.zoom; f.zoomX = cur.zoomX; f.zoomY = cur.zoomY
                         }
                     }, modifier = Modifier.fillMaxSize())
                 }
@@ -940,7 +942,7 @@ class PlayerActivity : ComponentActivity() {
                 VideoFit.Stretch to tr("Strecken – ganzer Bildschirm, verzerrt"),
             ).forEach { (fit, label) ->
                 MenuRow(label, s.fit == fit, if (s.fit == fit) Modifier.focusRequester(first) else Modifier) {
-                    s.fit = fit; s.zoom = 1f; s.applyFit(); onClose()
+                    s.fit = fit; s.zoom = 1f; s.zoomX = 1f; s.zoomY = 1f; s.applyFit(); onClose()
                 }
             }
             // Stufenloser Zoom (beide Achsen, nur Breite, nur Höhe): ◀ ▶ ändert sofort sichtbar, OK schließt
@@ -954,7 +956,8 @@ class PlayerActivity : ComponentActivity() {
     private fun ZoomRow(s: PlaybackSession, mode: VideoFit, label: String, first: FocusRequester, onClose: () -> Unit) {
         val interaction = remember { MutableInteractionSource() }
         val focused by interaction.collectIsFocusedAsState()
-        val active = s.fit == mode
+        val active = s.fit == mode || (mode == VideoFit.ZoomH && s.fit == VideoFit.ZoomV && s.zoomX > 1.001f) ||
+            (mode == VideoFit.ZoomV && s.fit == VideoFit.ZoomH && s.zoomY > 1.001f)
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                 .background(if (focused) MediaUi.Focus else Color.Transparent)
@@ -962,11 +965,25 @@ class PlayerActivity : ComponentActivity() {
                 .onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val step = when (ev.key) { Key.DirectionLeft -> -0.02f; Key.DirectionRight -> 0.02f; else -> return@onPreviewKeyEvent false }
-                    val base = if (s.fit == mode) s.zoom else 1f
-                    s.fit = mode; s.zoom = (base + step).coerceIn(1f, 1.6f); s.applyFit()
+                    // Horizontal und vertikal haben je einen eigenen Wert und bleiben beim Wechsel zwischen beiden erhalten
+                    val axes = s.fit == VideoFit.ZoomH || s.fit == VideoFit.ZoomV
+                    when (mode) {
+                        VideoFit.ZoomH -> { if (!axes) { s.zoomX = 1f; s.zoomY = 1f }; s.zoomX = (s.zoomX + step).coerceIn(1f, 1.6f) }
+                        VideoFit.ZoomV -> { if (!axes) { s.zoomX = 1f; s.zoomY = 1f }; s.zoomY = (s.zoomY + step).coerceIn(1f, 1.6f) }
+                        else -> { val base = if (s.fit == mode) s.zoom else 1f; s.zoom = (base + step).coerceIn(1f, 1.6f) }
+                    }
+                    s.fit = mode; s.applyFit()
                     true
                 }
-                .clickable(interactionSource = interaction, indication = null) { if (s.fit != mode) { s.fit = mode; s.zoom = 1f; s.applyFit() }; onClose() }
+                .clickable(interactionSource = interaction, indication = null) {
+                    if (s.fit != mode) {
+                        val axes = s.fit == VideoFit.ZoomH || s.fit == VideoFit.ZoomV
+                        val toAxes = mode == VideoFit.ZoomH || mode == VideoFit.ZoomV
+                        if (!(axes && toAxes)) { s.zoom = 1f; s.zoomX = 1f; s.zoomY = 1f }
+                        s.fit = mode; s.applyFit()
+                    }
+                    onClose()
+                }
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -974,7 +991,13 @@ class PlayerActivity : ComponentActivity() {
                 if (active) Icon(Icons.Outlined.Check, null, tint = if (focused) MediaUi.FocusText else MediaUi.Orange, modifier = Modifier.size(20.dp))
             }
             Text(label, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Text("%d %%".format(((if (active) s.zoom else 1f) * 100).toInt()), color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            val axesOn = s.fit == VideoFit.ZoomH || s.fit == VideoFit.ZoomV
+            val shown = when (mode) {
+                VideoFit.ZoomH -> if (axesOn) s.zoomX else 1f
+                VideoFit.ZoomV -> if (axesOn) s.zoomY else 1f
+                else -> if (active) s.zoom else 1f
+            }
+            Text("%d %%".format((shown * 100 + 0.5f).toInt()), color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
     }
 

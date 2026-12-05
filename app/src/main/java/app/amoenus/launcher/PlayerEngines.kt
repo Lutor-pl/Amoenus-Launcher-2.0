@@ -77,6 +77,9 @@ class VideoFrame(context: Context, val surface: SurfaceView, overlay: View?) : F
     var aspect: Float? = null; set(v) { if (field != v) { field = v; requestLayout() } }
     var fit: VideoFit = VideoFit.Original; set(v) { if (field != v) { field = v; requestLayout() } }
     var zoom: Float = 1f; set(v) { if (field != v) { field = v; requestLayout() } }
+    /** Getrennter Zoom für Breite und Höhe („Zoomen horizontal/vertikal“) – beide gelten gemeinsam. */
+    var zoomX: Float = 1f; set(v) { if (field != v) { field = v; requestLayout() } }
+    var zoomY: Float = 1f; set(v) { if (field != v) { field = v; requestLayout() } }
 
     init {
         setBackgroundColor(android.graphics.Color.BLACK)
@@ -108,8 +111,9 @@ class VideoFrame(context: Context, val surface: SurfaceView, overlay: View?) : F
         return when (fit) {
             VideoFit.Stretch -> w to h
             VideoFit.Original, VideoFit.Zoom, VideoFit.ZoomH, VideoFit.ZoomV -> {
-                val zx = if (fit == VideoFit.Zoom || fit == VideoFit.ZoomH) zoom else 1f
-                val zy = if (fit == VideoFit.Zoom || fit == VideoFit.ZoomV) zoom else 1f
+                val axes = fit == VideoFit.ZoomH || fit == VideoFit.ZoomV
+                val zx = when { fit == VideoFit.Zoom -> zoom; axes -> zoomX; else -> 1f }
+                val zy = when { fit == VideoFit.Zoom -> zoom; axes -> zoomY; else -> 1f }
                 val (bw, bh) = if (a > screen) w.toFloat() to w / a else h * a to h.toFloat()
                 (bw * zx).toInt() to (bh * zy).toInt()
             }
@@ -159,14 +163,20 @@ object PlayerSettings {
     fun setTitleEngine(c: Context, titleKey: String, v: String?) = sp(c).edit().apply { if (v == null) remove("engine_$titleKey") else putString("engine_$titleKey", v) }.apply()
 
     /** Bildformat pro Film bzw. Serie. */
-    fun titleFit(c: Context, titleKey: String): Pair<VideoFit, Float> {
-        val raw = sp(c).getString("fit_$titleKey", null) ?: return VideoFit.Original to 1f
+    /** Gespeichertes Bildformat: Format, Zoom (beide Achsen), Zoom Breite, Zoom Höhe. */
+    data class TitleFit(val fit: VideoFit, val zoom: Float, val zoomX: Float, val zoomY: Float)
+    fun titleFit(c: Context, titleKey: String): TitleFit {
+        val raw = sp(c).getString("fit_$titleKey", null) ?: return TitleFit(VideoFit.Original, 1f, 1f, 1f)
         val parts = raw.split(':')
         val fit = runCatching { VideoFit.valueOf(parts[0]) }.getOrDefault(VideoFit.Original)
-        return fit to (parts.getOrNull(1)?.toFloatOrNull() ?: 1f)
+        val z = parts.getOrNull(1)?.toFloatOrNull() ?: 1f
+        // Ältere Einträge kannten nur einen Wert für beide Achsen
+        val zx = parts.getOrNull(2)?.toFloatOrNull() ?: if (fit == VideoFit.ZoomH) z else 1f
+        val zy = parts.getOrNull(3)?.toFloatOrNull() ?: if (fit == VideoFit.ZoomV) z else 1f
+        return TitleFit(fit, z, zx, zy)
     }
-    fun setTitleFit(c: Context, titleKey: String, fit: VideoFit, zoom: Float) =
-        sp(c).edit().apply { if (fit == VideoFit.Original) remove("fit_$titleKey") else putString("fit_$titleKey", "${fit.name}:$zoom") }.apply()
+    fun setTitleFit(c: Context, titleKey: String, fit: VideoFit, zoom: Float, zoomX: Float, zoomY: Float) =
+        sp(c).edit().apply { if (fit == VideoFit.Original) remove("fit_$titleKey") else putString("fit_$titleKey", "${fit.name}:$zoom:$zoomX:$zoomY") }.apply()
 
     /** Fremde App zum Abspielen (Paketname) oder null = eingebauter Player. */
     fun externalApp(c: Context): String? = sp(c).getString("external_app", null)

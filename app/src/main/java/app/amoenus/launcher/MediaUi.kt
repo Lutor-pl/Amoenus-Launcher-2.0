@@ -29,7 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -192,10 +193,19 @@ fun Kicker(text: String, color: Color = MediaUi.Orange) {
 fun Modifier.focusFrame(focused: Boolean, shape: Shape = MediaUi.Card): Modifier {
     // Wie die Favoritenleiste: im Fokus 10 % größer mit weichem Glühen in der Amoenus-Glasfarbe, ohne Rand
     val s by animateFloatAsState(if (focused) 1.1f else 1f, tween(150), label = "fs")
-    return this.scale(s).then(
-        if (focused) Modifier.shadow(18.dp, shape, clip = false, ambientColor = Glass.Glow, spotColor = Glass.Glow)
-        else Modifier
-    )
+    val g by animateFloatAsState(if (focused) 1f else 0f, tween(180), label = "glow")
+    return this.scale(s).drawBehind {
+        if (g <= 0f) return@drawBehind
+        // Gleichmäßig rundum (oben, unten, links, rechts) – Schichten um die eigene Form der Kachel herum,
+        // daher passend für Hoch- und Querformat und ohne Weichzeichner (läuft auch auf alten Geräten)
+        val r = 10.dp.toPx(); val step = 2.dp.toPx(); val layers = 9
+        for (i in layers downTo 1) {
+            val grow = i * step
+            val a = 0.22f * g * (1f - (i - 1f) / layers)
+            drawRoundRect(Glass.Glow.copy(alpha = a), topLeft = Offset(-grow, -grow),
+                size = Size(size.width + 2 * grow, size.height + 2 * grow), cornerRadius = CornerRadius(r + grow))
+        }
+    }
 }
 
 /** Weicher Bildschirm-Hintergrund aus einem (klein geladenen, dadurch unscharfen) Bild. */

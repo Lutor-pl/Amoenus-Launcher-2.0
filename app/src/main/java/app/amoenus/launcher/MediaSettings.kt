@@ -77,8 +77,13 @@ private fun SetRow(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val fg = if (focused) MediaUi.FocusText else Color.White
+    // Im Seitenfenster: gewählte Zeile merken und nach „Zurück“ wieder auswählen
+    val memory = LocalPanelMemory.current; val pageId = LocalPanelPage.current
+    val self = remember { FocusRequester() }
+    LaunchedEffect(focused) { if (focused && memory != null && pageId != null) memory[pageId] = title }
+    LaunchedEffect(Unit) { if (memory != null && pageId != null && memory[pageId] == title) { delay(160); runCatching { self.requestFocus() } } }
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        modifier.focusRequester(self).fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.07f))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -120,13 +125,20 @@ private fun SetSection(text: String) {
 @Composable
 private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = null, content: androidx.compose.foundation.lazy.LazyListScope.(first: FocusRequester) -> Unit) {
     val first = remember { FocusRequester() }
-    // Auch nach dem Laden (Lade-Kreis → Liste) den Fokus neu setzen, sonst geht er verloren
-    LaunchedEffect(focusKey) { delay(120); runCatching { first.requestFocus() } }
+    val header = remember { FocusRequester() }
+    val embedded = LocalEmbeddedPage.current
+    // Auch nach dem Laden (Lade-Kreis → Liste) den Fokus neu setzen. Gibt es noch keine Zeile, hält die
+    // Kopfzeile die Auswahl fest, damit sie nicht aus dem Fenster fällt.
+    LaunchedEffect(focusKey) {
+        if (embedded) runCatching { header.requestFocus() }
+        delay(120)
+        if (runCatching { first.requestFocus() }.isFailure && embedded) runCatching { header.requestFocus() }
+    }
     if (LocalEmbeddedPage.current) {
         // Im Seitenfenster: ohne eigenes Glas, mit Pfeil für „Zurück“
         // ▲ ▼ bleiben im Fenster; nur ▶ führt hinaus
         Column(Modifier.fillMaxSize().trapFocusExceptRight()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.focusRequester(header).focusable(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -147,6 +159,10 @@ private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = nu
         }
     }
 }
+
+/** Seitenfenster: zuletzt gewählte Zeile je Seite (Seite → Zeilentitel) und die aktuelle Seite. */
+internal val LocalPanelMemory = androidx.compose.runtime.staticCompositionLocalOf<MutableMap<String, String>?> { null }
+internal val LocalPanelPage = androidx.compose.runtime.staticCompositionLocalOf<String?> { null }
 
 /** true, wenn eine Einstellungsseite im Seitenfenster der Mediatheken steht. */
 internal val LocalEmbeddedPage = androidx.compose.runtime.staticCompositionLocalOf { false }
@@ -212,7 +228,7 @@ private fun UsersPage(env: MediaEnv) {
     SetPage(tr("Profil wechseln"), focusKey = users != null) { first ->
         val list = users
         when {
-            list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first).focusable(), 30.dp) }
+            list == null -> item { MediaSpinner(Modifier.padding(16.dp), 30.dp) }
             list.isEmpty() -> item {
                 Text(tr("Dieses Plex-Konto hat kein Plex Home – es gibt nur einen Benutzer."), color = MediaUi.Soft, fontSize = 13.sp,
                     modifier = Modifier.padding(8.dp).focusRequester(first).clickable { })
@@ -255,7 +271,7 @@ private fun ServersPage(env: MediaEnv) {
     SetPage(tr("Server"), focusKey = servers != null) { first ->
         val list = servers
         when {
-            list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first).focusable(), 30.dp) }
+            list == null -> item { MediaSpinner(Modifier.padding(16.dp), 30.dp) }
             list.isEmpty() -> item { Text(tr("Keine Server gefunden."), color = MediaUi.Soft, fontSize = 13.sp, modifier = Modifier.padding(8.dp).focusRequester(first).clickable { }) }
             else -> list.forEachIndexed { i, sv ->
                 item {
