@@ -55,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -389,6 +390,20 @@ private fun HeroArt(item: PlexMediaItem?, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Fortschritt des gewählten Titels direkt über dem Reihen-Titel – mit demselben Abstand wie zwischen Reihen-Titel
+ * und Kacheln. Nimmt keinen Platz ein, damit die Reihe nicht verrutscht.
+ */
+@Composable
+private fun RowProgress(item: PlexMediaItem?, alpha: Float = 1f) {
+    val p = item?.takeIf { (it.viewOffset ?: 0) > 0 && !it.watched }?.progress ?: return
+    ProgressBar(p, Modifier.padding(start = 36.dp).width(232.dp).graphicsLayer { this.alpha = alpha }
+        .layout { m, c ->
+            val pl = m.measure(c.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+            layout(pl.width, 0) { pl.place(0, -pl.height - 14.dp.roundToPx()) }
+        })
+}
+
 /** Text oben links wie auf der Detailseite: Art, Titel, Angaben, Technik, Beschreibung und Fortschritt. */
 @Composable
 private fun HeroInfo(item: PlexMediaItem, modifier: Modifier = Modifier) {
@@ -413,10 +428,6 @@ private fun HeroInfo(item: PlexMediaItem, modifier: Modifier = Modifier) {
             it.summary?.takeIf { s -> s.isNotBlank() }?.let { s ->
                 Spacer(Modifier.height(8.dp))
                 Text(s, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
-            }
-            if ((it.viewOffset ?: 0) > 0 && it.progress != null && !it.watched) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
-                ProgressBar(it.progress ?: 0f, Modifier.width(180.dp))
-                it.remainingMinutes?.let { r -> Text(tr("noch %s").format(formatMinutes(r)), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp)) }
             }
         }
     }
@@ -549,7 +560,7 @@ private fun WatchBadge(item: PlexMediaItem, modifier: Modifier) {
 
 /** Querformat-Kachel (Weiterschauen, Folgen) mit Fortschritt. */
 @Composable
-private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String, sub: String?, modifier: Modifier = Modifier, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String?, sub: String?, modifier: Modifier = Modifier, bare: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     val env = LocalMedia.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -558,11 +569,12 @@ private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String, sub: St
         DockTile(onClick, interaction, Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             PlexImage(env.images, item.landscapeImage, 400, 225, Modifier.fillMaxSize())
             if (item.isEpisode && item.watched && item.progress == null) WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
-            item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
+            if (!bare) item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
         }
-        Text(label, color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp, fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal,
+        // „Nackte“ Kachel (Weiterschauen/Fortsetzen): kein Text, kein Balken – der Fortschritt steht über der Reihe
+        if (!bare && label != null) Text(label, color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp, fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
-        sub?.let { Text(it, color = MediaUi.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp)) }
+        if (!bare) sub?.let { Text(it, color = MediaUi.Dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp)) }
     }
 }
 
@@ -615,7 +627,7 @@ private fun Modifier.pinRow(index: Int): Modifier {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory, rowKey: String, landscape: Boolean, onFocusItem: (PlexMediaItem) -> Unit,
-                    modifier: Modifier = Modifier, compact: Boolean = false, onClick: (PlexMediaItem) -> Unit) {
+                    modifier: Modifier = Modifier, compact: Boolean = false, bare: Boolean = false, onClick: (PlexMediaItem) -> Unit) {
     if (items.isEmpty()) return
     Column(modifier) {
         RowTitle(title)
@@ -624,7 +636,7 @@ private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory,
             items(items, key = { it.ratingKey ?: it.key }) { it ->
                 val k = "$rowKey/${it.ratingKey}"
                 if (landscape) LandscapeCard(it, 232.dp, it.displayTitle, it.episodeLine ?: it.remainingMinutes?.let { r -> tr("noch %s").format(formatMinutes(r)) },
-                    Modifier.remembered(mem, k), onFocus = { onFocusItem(it) }) { onClick(it) }
+                    Modifier.remembered(mem, k), bare = bare, onFocus = { onFocusItem(it) }) { onClick(it) }
                 else PosterCard(it, 116.dp, Modifier.remembered(mem, k), onFocus = { onFocusItem(it) }) { onClick(it) }
             }
         }
@@ -676,13 +688,15 @@ private fun HomePage(sections: List<PlexSection>) {
             item(key = "cont") {
                 Column(Modifier.fillParentMaxHeight().pinRow(0)) {
                     Spacer(Modifier.weight(1f))
-                    ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, compact = true) { env.openItem(it) }
+                    RowProgress(focusedItem)
+                    ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, compact = true, bare = true) { env.openItem(it) }
                 }
             }
             sections.forEachIndexed { si, s ->
                 item(key = "sec${s.key}") {
                     Column(Modifier.fillParentMaxHeight().pinRow(si + 1)) {
                         Spacer(Modifier.weight(1f))
+                        RowProgress(focusedItem)
                         ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
                             onFocusItem = { hoveredItem = it }, compact = true) { env.openItem(it) }
                     }
@@ -797,7 +811,8 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                     }
                     Spacer(Modifier.height(14.dp))
                     firstRow?.let { (r, landscape) ->
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true,
+                        RowProgress(shown, heroAlpha)
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = r.first == "prog",
                             modifier = rowFocus.focusRequester(firstRowFocus).focusGroup()) { open(r.first, it) }
                     }
                     Spacer(Modifier.weight(1f))
@@ -809,7 +824,8 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                 item(key = r.first) {
                     Column(Modifier.fillParentMaxHeight().pinRow(index).then(rowFocus)) {
                         Spacer(Modifier.weight(1f))
-                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true,
+                        RowProgress(shown)
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = r.first == "prog",
                             modifier = if (firstRow == null && i == 0) Modifier.focusRequester(firstRowFocus).focusGroup() else Modifier) { open(r.first, it) }
                     }
                 }
