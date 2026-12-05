@@ -177,29 +177,20 @@ object PlayerSettings {
     }.apply()
 
     // ---- Video und Audio (wie in den Plex-Einstellungen)
-    /** Höchstqualität unterwegs in kbit/s; 0 = Original (erst Original, bei Stocken kommt ein Vorschlag). */
-    fun remoteMax(c: Context) = sp(c).getInt("remote_max", 0)
-    fun setRemoteMax(c: Context, v: Int) = sp(c).edit().putInt("remote_max", v).apply()
     fun directPlay(@Suppress("UNUSED_PARAMETER") c: Context) = true  // immer zuerst Original
-    fun setDirectPlay(c: Context, v: Boolean) = sp(c).edit().putBoolean("direct_play", v).apply()
     fun directStream(@Suppress("UNUSED_PARAMETER") c: Context) = true  // beim Umwandeln Bild unverändert lassen
-    fun setDirectStream(c: Context, v: Boolean) = sp(c).edit().putBoolean("direct_stream", v).apply()
     /** Fernzugriff: Download am Fernseher und Upload am Server in Mbit/s (0 = nicht eingetragen). */
     val NET_STEPS = listOf(0, 5, 10, 16, 25, 32, 40, 50, 75, 100, 150, 200, 250, 300, 500, 1000)
     fun netDown(c: Context) = sp(c).getInt("net_down", 0)
     fun setNetDown(c: Context, v: Int) = sp(c).edit().putInt("net_down", v).apply()
     fun netUp(c: Context) = sp(c).getInt("net_up", 0)
     fun setNetUp(c: Context, v: Int) = sp(c).edit().putInt("net_up", v).apply()
-    fun netMeasured(c: Context) = sp(c).getFloat("net_measured", 0f)
-    fun setNetMeasured(c: Context, v: Float) = sp(c).edit().putFloat("net_measured", v).apply()
     /** Herkunft des Upload-Werts: "server" (aus den Plex-Einstellungen), "hand" oder null. */
     fun netUpSource(c: Context): String? = sp(c).getString("net_up_src", null)
     fun setNetUpSource(c: Context, v: String?) = sp(c).edit().putString("net_up_src", v).apply()
     /** Unterwegs gemessen (Server → dieser Fernseher, Mbit/s), 0 = noch nie unterwegs gemessen. */
     fun netRemoteMeasured(c: Context) = sp(c).getFloat("net_remote_measured", 0f)
     fun setNetRemoteMeasured(c: Context, v: Float) = sp(c).edit().putFloat("net_remote_measured", v).apply()
-    fun netRemoteMeasuredAt(c: Context) = sp(c).getLong("net_remote_measured_at", 0L)
-    fun setNetRemoteMeasuredAt(c: Context, v: Long) = sp(c).edit().putLong("net_remote_measured_at", v).apply()
     /**
      * Unterwegs nutzbar (kbit/s): 80 % des kleinsten bekannten Werts. Die Messung unterwegs zählt immer
      * (sie umfasst den ganzen Weg); Download und Upload nur, wenn sie noch kleiner sind. 0 = unbekannt.
@@ -208,16 +199,9 @@ object PlayerSettings {
         listOf(netDown(c).toFloat(), netUp(c).toFloat(), netRemoteMeasured(c)).filter { it > 0f }.minOrNull()?.let { (it * 800).toInt() } ?: 0
     /** Nie umwandeln – auch kein Vorschlag bei Stocken. */
     fun forceDirectPlay(@Suppress("UNUSED_PARAMETER") c: Context) = false  // bei Stocken nur ein Vorschlag
-    fun setForceDirectPlay(c: Context, v: Boolean) = sp(c).edit().putBoolean("force_direct", v).apply()
     /** Tonausgang: "auto", "hdmi" oder "optical" (nur Android-Player; mpv nutzt den Ausgang des Fernsehers). */
     fun audioOutput(c: Context): String = sp(c).getString("audio_output", "auto")!!
     fun setAudioOutput(c: Context, v: String) = sp(c).edit().putString("audio_output", v).apply()
-
-    /** Datenverbrauch pro Stunde für eine Bitrate, z. B. „≈ 3,6 GB“. */
-    fun perHour(kbps: Int): String {
-        val gb = kbps * 3600.0 / 8 / 1_000_000
-        return if (gb >= 10) "≈ %.0f GB".format(I18n.locale, gb) else "≈ %.1f GB".format(I18n.locale, gb)
-    }
 
     /**
      * Was der angeschlossene digitale Ausgang im Original annimmt, als mpv-Namen (ac3, eac3, dts, dts-hd, truehd).

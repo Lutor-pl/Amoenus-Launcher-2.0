@@ -222,9 +222,7 @@ class MainActivity : ComponentActivity() {
                             Panel.Interface -> InterfacePanel(state) { panel = it }
                             Panel.InterfaceApps -> InterfaceAppsPanel { panel = it }
                             Panel.PlexChannels -> PlexChannelsPanel(state, plex, onConnectFor = { plexToggle = it; panel = Panel.PlexConnect }, onOpen = { panel = it })
-                            Panel.PlexPlayer -> PlexPlayerPanel()
                             Panel.PlayerApps -> PlayerAppsPanel()
-                            Panel.IntroSkip -> IntroSkipPanel()
                             Panel.AppsDesign -> AppsDesignPanel(state)
                             // Plex verbinden: „Mit Plex anmelden“ (Code unter plex.tv/link)
                             Panel.PlexConnect -> PlexLinkDialog(

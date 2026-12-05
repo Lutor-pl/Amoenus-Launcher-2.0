@@ -175,3 +175,7 @@ Dauerhaft per ADB (empfohlen):
 adb shell cmd package set-home-activity app.amoenus.launcher/.MainActivity
 ```
 Oder auf der Box: Einstellungen → Geräteeinstellungen → Bedienungshilfen → „Amoenus Home-Taste“ einschalten.
+
+## Entwickler
+Amoenus Launcher wird von **Lutor** entwickelt – [github.com/Lutor-pl](https://github.com/Lutor-pl).
+Copyright © 2026 Lutor.

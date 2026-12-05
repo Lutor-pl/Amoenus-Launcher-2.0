@@ -113,9 +113,6 @@ class WeatherController(context: Context) {
         }
     }
 
-    /** Kompatibel zu älterem Aufruf. */
-    suspend fun refreshIfStale() = refresh()
-
     private fun temp(c: Double) = if (imperial) c * 9 / 5 + 32 else c
     private fun windOf(kmh: Double) = if (imperial) kmh / 1.609344 else kmh
 

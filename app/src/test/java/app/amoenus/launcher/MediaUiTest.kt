@@ -232,6 +232,7 @@ class MediaUiTest {
         assertTrue("Menü ging nach Film-Klick auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Startseite")).fetchSemanticsNodes().isEmpty())
         // ◀ am linken Rand öffnet es weiterhin
         keys("L", "L", "L", "L", "L", "L", "L", "L")
+        shot("14b-menue-links")
         assertTrue("Menü geht mit ◀ nicht mehr auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Startseite")).fetchSemanticsNodes().isNotEmpty())
         // Dialog: mit Pfeiltasten nicht hinaus
     }
@@ -240,7 +241,7 @@ class MediaUiTest {
         val src = FakeSource()
         start(MediaRoute.Detail(src.movies[2]), src)
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
-        keys("U", "U", "U", "R", "R", "R", "R", "OK")
+        keys("U", "U", "U", "R", "R", "R", "R", "R", "OK")   // bis „⋯“ (Abspielen, Gesehen, Ungesehen, Watchlist, ⋯)
         rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
         keys("D", "D", "D", "D", "D", "D", "L", "L", "L", "U", "U", "U", "U", "U", "U")
         shot("15-dialog-fokus")

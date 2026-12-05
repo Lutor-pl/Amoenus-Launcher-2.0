@@ -157,23 +157,23 @@ internal val LocalEmbeddedPage = androidx.compose.runtime.staticCompositionLocal
 fun AccountPage(env: MediaEnv) {
     var account by remember { mutableStateOf(env.cache["account"] as PlexUser?) }
     LaunchedEffect(env.refreshTick) { if (account == null) env.source.account()?.let { account = it; env.cache["account"] = it } }
-    val (server, local) = env.source.serverLabel()
-    val profile = Profiles.active?.fullName
-    SetPage(account?.title ?: tr("Profil"), if (profile != null) tr("Plex-Konto · Amoenus-Profil „%s“").format(profile) else tr("Plex-Konto")) { first ->
+    val local = env.source.serverLabel().second
+    val where = if (local) tr("Im Heimnetz") else tr("Fernzugriff")
+    SetPage(tr("Profil")) { first ->
         item {
             Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(account?.title, 44.dp, thumb = account?.thumb)
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text(account?.title ?: "…", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(listOfNotNull(server, if (local) tr("im Heimnetz") else tr("über das Internet")).joinToString(" · "), color = MediaUi.Dim, fontSize = 12.sp)
+                    Text(account?.title ?: "…", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(where, color = MediaUi.Dim, fontSize = 12.sp)
                 }
             }
         }
-        item { SetRow(tr("Profil wechseln"), { env.open(MediaRoute.Settings("users")) }, Modifier.focusRequester(first), tr("Plex-Home-Benutzer, mit PIN"), Icons.Outlined.People, chevron = true) }
-        item { SetRow(tr("Server"), { env.open(MediaRoute.Settings("servers")) }, subtitle = listOfNotNull(server, if (local) tr("im Heimnetz") else tr("über das Internet")).joinToString(" · "), icon = Icons.Outlined.Dns, chevron = true) }
-        item { SetRow(tr("Video und Audio"), { env.open(MediaRoute.Settings("video")) }, subtitle = tr("Fernzugriff, Ton"), icon = Icons.Outlined.Tune, chevron = true) }
-        item { SetRow(tr("Wiedergabe"), { env.open(MediaRoute.Settings("playback")) }, subtitle = tr("Player, Vorspann, andere Apps"), icon = Icons.Outlined.PlayCircleOutline, chevron = true) }
+        item { SetRow(tr("Profil wechseln"), { env.open(MediaRoute.Settings("users")) }, Modifier.focusRequester(first), icon = Icons.Outlined.People, chevron = true) }
+        item { SetRow(tr("Server"), { env.open(MediaRoute.Settings("servers")) }, subtitle = where, icon = Icons.Outlined.Dns, chevron = true) }
+        item { SetRow(tr("Video und Audio"), { env.open(MediaRoute.Settings("video")) }, icon = Icons.Outlined.Tune, chevron = true) }
+        item { SetRow(tr("Wiedergabe"), { env.open(MediaRoute.Settings("playback")) }, subtitle = tr("Player, Vorspann"), icon = Icons.Outlined.PlayCircleOutline, chevron = true) }
     }
 }
 
@@ -188,7 +188,6 @@ fun SettingsPage(env: MediaEnv, page: String) {
         "remote" -> RemotePage(env)
         "output" -> AudioOutputPage()
         "playback" -> PlaybackPage(env)
-        "players" -> PlayersPage()
         "intro" -> IntroPage()
         else -> if (page.startsWith("server:")) ServerDashboardPage(env, page.removePrefix("server:"))
     }
@@ -210,7 +209,7 @@ private fun UsersPage(env: MediaEnv) {
             if (e == null) { pinFor = null; env.reset() } else error = e
         }
     }
-    SetPage(tr("Profil wechseln"), tr("Benutzer von Plex Home"), focusKey = users != null) { first ->
+    SetPage(tr("Profil wechseln"), focusKey = users != null) { first ->
         val list = users
         when {
             list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first).focusable(), 30.dp) }
@@ -222,7 +221,7 @@ private fun UsersPage(env: MediaEnv) {
                 item {
                     SetRow(u.title, { if (!u.current) { if (u.protected) pinFor = u else switch(u, null) } },
                         if (i == 0) Modifier.focusRequester(first) else Modifier,
-                        subtitle = listOfNotNull(if (u.admin) tr("Verwalter") else null, if (u.protected) tr("mit PIN") else null, if (u.current) tr("angemeldet") else null).joinToString(" · ").ifBlank { null },
+                        subtitle = listOfNotNull(if (u.current) tr("angemeldet") else null).joinToString(" · ").ifBlank { null },
                         icon = if (u.protected) Icons.Outlined.Lock else null, radio = u.current)
                 }
             }
@@ -253,7 +252,7 @@ private fun ServersPage(env: MediaEnv) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { servers = env.source.servers().orEmpty().also { env.cache["servers"] = it } }
-    SetPage(tr("Server"), tr("Server deines Plex-Kontos"), focusKey = servers != null) { first ->
+    SetPage(tr("Server"), focusKey = servers != null) { first ->
         val list = servers
         when {
             list == null -> item { MediaSpinner(Modifier.padding(16.dp).focusRequester(first).focusable(), 30.dp) }
@@ -261,7 +260,6 @@ private fun ServersPage(env: MediaEnv) {
             else -> list.forEachIndexed { i, sv ->
                 item {
                     SetRow(sv.name, { env.open(MediaRoute.Settings("server:${sv.id}")) }, if (i == 0) Modifier.focusRequester(first) else Modifier,
-                        subtitle = listOfNotNull(if (sv.owned) tr("eigener Server") else tr("geteilt"), if (sv.hasLocal) tr("im Heimnetz erreichbar") else null).joinToString(" · "),
                         icon = Icons.Outlined.Dns, value = if (sv.active) tr("aktiv") else null, chevron = true)
                 }
             }
@@ -281,16 +279,14 @@ private fun VideoAudioPage(env: MediaEnv) {
     SetPage(tr("Video und Audio")) { first ->
         item { SetSection(tr("Verbindung")) }
         item {
-            SetRow(tr("Fernzugriff"), { env.open(MediaRoute.Settings("remote")) }, Modifier.focusRequester(first),
-                subtitle = tr("Für Fern-Streaming: Download und Upload"), icon = Icons.Outlined.Public,
-                value = if (down == 0 && up == 0) tr("Nicht eingetragen") else "${if (down > 0) down else "–"} / ${if (up > 0) up else "–"}", chevron = true)
+            SetRow(tr("Fernzugriff"), { env.open(MediaRoute.Settings("remote")) }, Modifier.focusRequester(first), icon = Icons.Outlined.Public,
+                value = if (down == 0 && up == 0) null else "${if (down > 0) down else "–"} / ${if (up > 0) up else "–"}", chevron = true)
         }
         item { SetSection(tr("Ton")) }
         item { SetRow(tr("Ton durchreichen"), { pass = !pass; PlayerSettings.setPassthrough(ctx, pass) },
-            subtitle = tr("Dolby und DTS unverändert an AV-Receiver oder Soundbar"), toggle = pass) }
+            subtitle = tr("Dolby, DTS unverändert an Receiver"), toggle = pass) }
         item {
-            SetRow(tr("Ausgang"), { env.open(MediaRoute.Settings("output")) }, subtitle = tr("HDMI (eARC) oder optisch (S/PDIF)"),
-                value = outputName(output), chevron = true)
+            SetRow(tr("Ausgang"), { env.open(MediaRoute.Settings("output")) }, subtitle = outputName(output), chevron = true)
         }
     }
 }
@@ -317,7 +313,7 @@ private fun RemotePage(env: MediaEnv) {
         val i = steps.indexOfFirst { it >= v }.let { if (it < 0) steps.lastIndex else it }
         return steps[(i + dir).coerceIn(0, steps.lastIndex)]
     }
-    fun mbit(v: Int) = if (v == 0) tr("Nicht eingetragen") else "$v Mbit/s"
+    fun mbit(v: Int) = if (v == 0) "–" else "$v"
     fun adjust(get: () -> Int, set: (Int) -> Unit) = Modifier.onPreviewKeyEvent { ev ->
         if (ev.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (ev.key) {
@@ -326,7 +322,7 @@ private fun RemotePage(env: MediaEnv) {
             else -> false
         }
     }
-    SetPage(tr("Fernzugriff"), tr("Für Filme, wenn der Fernseher nicht im Heimnetz des Servers ist")) { first ->
+    SetPage(tr("Fernzugriff")) { first ->
         item {
             SetRow(tr("Jetzt messen"), {
                 if (measuring) return@SetRow
@@ -340,43 +336,40 @@ private fun RemotePage(env: MediaEnv) {
                         env.source.serverLabel().second -> lastHome = r
                         else -> {
                             remoteMeasured = r; PlayerSettings.setNetRemoteMeasured(ctx, r)
-                            PlayerSettings.setNetRemoteMeasuredAt(ctx, System.currentTimeMillis())
                         }
                     }
                 }
             }, Modifier.focusRequester(first), subtitle = when {
                 measuring -> tr("Messe die Verbindung zum Server …")
                 failed -> tr("Messen hat nicht geklappt")
-                lastHome > 0f -> tr("Gemessen: %d Mbit/s im Heimnetz – zählt nicht, bitte unterwegs messen").format(lastHome.toInt())
-                remoteMeasured > 0f -> tr("Unterwegs gemessen: %d Mbit/s · zählt für den Player").format(remoteMeasured.toInt())
-                else -> tr("Misst unterwegs, wie schnell der Server bei diesem Fernseher ankommt")
+                lastHome > 0f -> tr("Heimnetz: %d Mbit/s – zählt nicht").format(lastHome.toInt())
+                remoteMeasured > 0f -> tr("Unterwegs: %d Mbit/s").format(remoteMeasured.toInt())
+                else -> tr("Nur unterwegs sinnvoll")
             }, icon = Icons.Outlined.Speed)
         }
-        item { SetSection(tr("Hier am Fernseher")) }
+        item { SetSection(tr("Fernseher")) }
         item {
             SetRow(tr("Download"), {}, adjust({ down }) { down = it; PlayerSettings.setNetDown(ctx, it) },
-                subtitle = tr("Von Hand: die Leitung am Fernseher · ◀ ▶"), icon = Icons.Outlined.Download, value = "◀  " + mbit(down) + "  ▶")
+                subtitle = tr("Von Hand · Mbit/s"), icon = Icons.Outlined.Download, value = "◀ " + mbit(down) + " ▶")
         }
-        item { SetSection(tr("Am Server (zu Hause)")) }
+        item { SetSection(tr("Plex-Server")) }
         item {
             SetRow(tr("Upload"), {}, adjust({ up }) { up = it; upSrc = "hand"; PlayerSettings.setNetUp(ctx, it); PlayerSettings.setNetUpSource(ctx, "hand") },
                 subtitle = when (upSrc) {
-                    "server" -> tr("Vom Plex-Server übernommen · ◀ ▶ ändert")
-                    "hand" -> tr("Von Hand eingetragen · ◀ ▶")
-                    else -> tr("Im Plex-Server nicht eingetragen · ◀ ▶ von Hand")
-                }, icon = Icons.Outlined.Upload, value = "◀  " + mbit(up) + "  ▶")
+                    "server" -> tr("Vom Plex-Server · Mbit/s")
+                    else -> tr("Von Hand · Mbit/s")
+                }, icon = Icons.Outlined.Upload, value = "◀ " + mbit(up) + " ▶")
         }
         item {
             val vals = listOf(down.toFloat(), up.toFloat(), remoteMeasured).filter { it > 0f }
             val usable = vals.minOrNull()?.let { (it * 0.8f).toInt() } ?: 0
             val basis = when {
-                remoteMeasured > 0f && vals.minOrNull() == remoteMeasured -> tr("Grundlage: Messung unterwegs (%d Mbit/s).").format(remoteMeasured.toInt())
-                remoteMeasured > 0f -> tr("Grundlage: eingetragener Wert, kleiner als die Messung unterwegs.")
-                else -> tr("Grundlage: eingetragene Werte – noch keine Messung unterwegs.")
+                remoteMeasured > 0f && vals.minOrNull() == remoteMeasured -> tr("Grundlage: Messung unterwegs.")
+                else -> tr("Grundlage: eingetragene Werte.")
             }
             Text(
-                if (usable == 0) tr("Noch keine Werte: Unterwegs startet jeder Film im Original, bei Stocken kommt ein Vorschlag.")
-                else tr("Unterwegs nutzbar: ca. %d Mbit/s. Filme bis dahin laufen im Original. Ist ein Film größer, schlägt der Player vor dem Start eine passende Qualität vor.").format(usable) + "\n" + basis,
+                if (usable == 0) tr("Noch keine Werte: Original, bei Stocken ein Vorschlag.")
+                else tr("Unterwegs nutzbar: ca. %d Mbit/s. Größere Filme: Vorschlag beim Start.").format(usable) + "\n" + basis,
                 color = Color.White, fontSize = 12.sp, lineHeight = 17.sp,
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(MediaUi.Orange.copy(alpha = 0.14f)).border(1.dp, MediaUi.Orange.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
@@ -385,7 +378,7 @@ private fun RemotePage(env: MediaEnv) {
     }
 }
 
-private fun outputName(o: String) = when (o) { "hdmi" -> "HDMI"; "optical" -> tr("Optisch"); else -> tr("Automatisch") }
+private fun outputName(o: String) = when (o) { "hdmi" -> "HDMI (eARC)"; "optical" -> tr("Optisch (S/PDIF)"); else -> tr("Automatisch") }
 
 @Composable
 private fun AudioOutputPage() {
@@ -408,40 +401,20 @@ private fun AudioOutputPage() {
 private fun PlaybackPage(env: MediaEnv) {
     val ctx = LocalContext.current
     var engine by remember { mutableStateOf(PlayerSettings.engine(ctx)) }
-    val ext = remember(env.refreshTick) { PlayerApps.label(ctx, PlayerSettings.externalApp(ctx)) }
     val intro = remember(env.refreshTick) { PlayerSettings.introMode(ctx) }
     SetPage(tr("Wiedergabe")) { first ->
         item { SetSection(tr("Abspielen mit")) }
         val engines = buildList {
-            add(PlayerSettings.ENGINE_AUTO to (tr("Automatisch") to tr("Android-Player, wenn der Fernseher alles kann – sonst mpv")))
-            if (PlayerSettings.mpvSupported) add(PlayerSettings.ENGINE_MPV to (tr("Amoenus-Player (mpv)") to tr("Alle Formate: HEVC, AV1, DTS, TrueHD, PGS- und ASS-Untertitel")))
-            add(PlayerSettings.ENGINE_MEDIA3 to (tr("Amoenus-Player (Android)") to tr("Immer die Decoder des Fernsehers · bei Problemen übernimmt mpv")))
+            add(PlayerSettings.ENGINE_AUTO to (tr("Automatisch") to null))
+            if (PlayerSettings.mpvSupported) add(PlayerSettings.ENGINE_MPV to ("mpv" to tr("Alle Formate")))
+            add(PlayerSettings.ENGINE_MEDIA3 to ("Android" to tr("Decoder des Fernsehers")))
         }
         engines.forEach { (k, t) ->
             item { SetRow(t.first, { engine = k; PlayerSettings.setEngine(ctx, k) }, if (k == engine) Modifier.focusRequester(first) else Modifier, t.second, radio = k == engine) }
         }
         item { SetSection(tr("Weiteres")) }
-        // Player-Auswahl ist hier ausgeblendet (gibt es im Launcher unter Player → Plex Player)
-        if (false) item { SetRow(tr("Player-Auswahl"), { env.open(MediaRoute.Settings("players")) }, subtitle = tr("Andere installierte Apps"), value = ext ?: tr("Aus"), chevron = true) }
-        item { SetRow(tr("Vorspann überspringen"), { env.open(MediaRoute.Settings("intro")) }, subtitle = tr("Wenn der Plex-Server den Vorspann erkannt hat"),
-            value = when (intro) { "off" -> tr("Aus"); "auto" -> tr("Automatisch"); else -> tr("Knopf anzeigen") }, chevron = true) }
-    }
-}
-
-@Composable
-private fun PlayersPage() {
-    val ctx = LocalContext.current
-    val apps = remember { PlayerApps.find(ctx) }
-    var chosen by remember { mutableStateOf(PlayerSettings.externalApp(ctx)) }
-    SetPage(tr("Player-Auswahl"), if (apps.size == 1) tr("Auf diesem Fernseher gefunden · 1 App") else tr("Auf diesem Fernseher gefunden · %d Apps").format(apps.size)) { first ->
-        item { SetRow(tr("Aus"), { chosen = null; PlayerSettings.setExternalApp(ctx, null) }, if (chosen == null) Modifier.focusRequester(first) else Modifier, tr("Nur Amoenus-Player (empfohlen)"), radio = chosen == null) }
-        apps.forEach { a ->
-            item {
-                SetRow(a.label, { chosen = a.pkg; PlayerSettings.setExternalApp(ctx, a.pkg) }, if (chosen == a.pkg) Modifier.focusRequester(first) else Modifier,
-                    if (a.isPlex) tr("Öffnet den Titel in der Plex-App") else tr("Spielt die Originaldatei vom Server"), radio = chosen == a.pkg)
-            }
-        }
-        item { Text(tr("Fremde Apps melden keinen Fortschritt an Plex – Weiterschauen bleibt dann stehen."), color = MediaUi.Dim, fontSize = 11.5.sp, modifier = Modifier.padding(8.dp)) }
+        item { SetRow(tr("Vorspann überspringen"), { env.open(MediaRoute.Settings("intro")) },
+            subtitle = when (intro) { "off" -> tr("Aus"); "auto" -> tr("Automatisch"); else -> tr("Knopf anzeigen") }, chevron = true) }
     }
 }
 
@@ -487,10 +460,12 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
     val first = remember { FocusRequester() }
     // Fokus nach jedem Laden neu setzen (Lade-Kreis → Liste), damit er nicht verloren geht
     LaunchedEffect(loaded, sessions.isNullOrEmpty()) { delay(150); runCatching { first.requestFocus() } }
-    Box(Modifier.fillMaxSize().padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp)) {
-        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
-            .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(18.dp)) {
+    val embedded = LocalEmbeddedPage.current
+    Box(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp))) {
+        Column(Modifier.fillMaxSize().then(if (embedded) Modifier.trapFocusExceptRight() else Modifier.clip(RoundedCornerShape(20.dp))
+            .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(18.dp))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (embedded) { Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)) }
                 Text(info?.name ?: env.source.serverLabel().first ?: tr("Server"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 val n = sessions?.size
                 Text(listOfNotNull(

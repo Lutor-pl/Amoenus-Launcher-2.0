@@ -182,7 +182,10 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                 }
         ) {
             SoftBackdrop(images, backdrop)
-            Box(Modifier.fillMaxSize().padding(start = MenuCollapsed).focusRequester(contentFocus)) {
+            // Das Menü schließt sich erst, wenn die Auswahl wirklich im Inhalt landet – nicht schon, wenn sie
+            // im Menü kurz verloren geht (z. B. während eine Liste lädt)
+            Box(Modifier.fillMaxSize().padding(start = MenuCollapsed).focusRequester(contentFocus)
+                .onFocusChanged { if (it.hasFocus && menuOpen) menuOpen = false }) {
                 when {
                     failed -> ServerError { loadTick++ }
                     sections == null -> MediaSpinner(Modifier.align(Alignment.Center))
@@ -201,7 +204,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                 }
             }
             SideMenu(
-                env, sections.orEmpty(), top, menuOpen,
+                env, sections.orEmpty(), top, stack.lastOrNull { it !is MediaRoute.Detail }?.id, menuOpen,
                 canEnter = { menuOpen || System.currentTimeMillis() - leftAt[0] < 700 },
                 onOpenChange = { menuOpen = it },
                 onPick = { open(it) },
@@ -212,32 +215,39 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
 
 private val MenuCollapsed = 64.dp
 /** Aufgeklappt nur so breit wie die Schrift – mit gleichem Abstand links und rechts. */
-private val MenuExpanded = 236.dp
+private val MenuExpanded = 272.dp
 
 // ================================================================================== Seitenmenü
 
 @Composable
-private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaRoute, open: Boolean, canEnter: () -> Boolean,
+private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaRoute, menuKey: String?, open: Boolean, canEnter: () -> Boolean,
                      onOpenChange: (Boolean) -> Unit, onPick: (MediaRoute) -> Unit) {
     // Profil und seine Einstellungen öffnen sich im selben Fenster (Stapel: "account", "users", …)
     val pages = remember { mutableStateListOf<String>() }
-    val switchAt = remember { longArrayOf(0L) }
     LaunchedEffect(open) { if (!open) pages.clear() }
     LaunchedEffect(env.refreshTick) { pages.clear() }
     val page = pages.lastOrNull()
-    val panelWidth = when (page) { null -> MenuExpanded; "account" -> 360.dp; else -> 480.dp }
+    // Alle Fenster so schmal wie das Hauptmenü – nur die Server-Übersicht nimmt die ganze Breite
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val panelWidth = if (page?.startsWith("server:") == true) screenW - 28.dp else MenuExpanded
     val width by animateDpAsState(if (open) panelWidth else MenuCollapsed, tween(180), label = "menu")
-    fun push(p: String) { switchAt[0] = System.currentTimeMillis(); pages.add(p) }
-    fun pop() { switchAt[0] = System.currentTimeMillis(); if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
+    fun push(p: String) { pages.add(p) }
+    fun pop() { if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
     val panelEnv = remember(env) {
         MediaEnv(env.source, env.images, env.actions, { r ->
-            // Unterseiten bleiben im Fenster; die große Server-Übersicht öffnet als eigene Seite
-            if (r is MediaRoute.Settings && !r.page.startsWith("server:")) push(r.page) else env.open(r)
+            // Unterseiten (auch die Server-Übersicht) bleiben im Fenster; Zurück führt eine Ebene hoch
+            if (r is MediaRoute.Settings) push(r.page) else env.open(r)
         }, env.setBackdrop, env.memory, env.refreshTick, env.cache, env.reset)
     }
-    val currentKey = when (current) {
-        is MediaRoute.Detail -> null
-        else -> current.id
+    // Markiert und beim Öffnen gewählt wird die Seite, auf der man ist (bei Detailseiten die Mediathek darunter)
+    val currentKey = menuKey
+    val itemFocus = remember { HashMap<String, FocusRequester>() }
+    fun req(id: String) = itemFocus.getOrPut(id) { FocusRequester() }
+    LaunchedEffect(open, page) {
+        if (!open || page != null) return@LaunchedEffect
+        delay(30)
+        val target = currentKey?.takeIf { k -> k == MediaRoute.Account.id || k.startsWith("set:") }?.let { "profile" } ?: currentKey ?: MediaRoute.Home.id
+        runCatching { req(target).requestFocus() }
     }
     val entries = buildList {
         add(Triple(MediaRoute.Search as MediaRoute, tr("Suche"), MediaGlyph.Search))
@@ -252,7 +262,7 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
             .smokeGlass(RoundedCornerShape(20.dp), density = 0.9f))
         if (open && page != null) Box(
             Modifier.fillMaxHeight().width(width).padding(start = 26.dp, end = 12.dp, top = 30.dp, bottom = 30.dp)
-                .onFocusChanged { if (it.hasFocus || System.currentTimeMillis() - switchAt[0] > 600) onOpenChange(it.hasFocus) }
+                .onFocusChanged { if (it.hasFocus) onOpenChange(true) }
                 .onKeyEvent { e ->
                     if (e.key != Key.Back) return@onKeyEvent false
                     if (e.type == KeyEventType.KeyUp) pop()
@@ -268,18 +278,18 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
         if (page == null) Column(
             Modifier.fillMaxHeight().width(width)
                 .padding(start = if (open) 24.dp else 8.dp, end = if (open) 10.dp else 8.dp, top = 34.dp, bottom = 34.dp)
-                .onFocusChanged { if (it.hasFocus || System.currentTimeMillis() - switchAt[0] > 600) onOpenChange(it.hasFocus) },
+                .onFocusChanged { if (it.hasFocus) onOpenChange(true) },
             // Eingeklappt nur Profilbild und Häuschen, mittig am linken Rand
             verticalArrangement = if (open) Arrangement.spacedBy(2.dp) else Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
             horizontalAlignment = if (open) Alignment.Start else Alignment.CenterHorizontally,
         ) {
-            key("profile") { ProfileTile(open, current.id == MediaRoute.Account.id, canEnter) { push("account") } }
+            key("profile") { ProfileTile(open, current.id == MediaRoute.Account.id, canEnter, Modifier.focusRequester(req("profile"))) { push("account") } }
             if (open) Spacer(Modifier.height(10.dp))
             entries.forEachIndexed { i, (route, label, glyph) ->
                 key(route.id) {
                     if (open && i == 4) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.16f)))
                     if (open || route == MediaRoute.Home)
-                        MenuItem(label, glyph, open, selected = route.id == currentKey, canEnter = canEnter) { onPick(route) }
+                        MenuItem(label, glyph, open, selected = route.id == currentKey, canEnter = canEnter, modifier = Modifier.focusRequester(req(route.id))) { onPick(route) }
                 }
             }
         }
@@ -288,7 +298,7 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
 
 /** Oben im Menü: Profil (Plex-Konto). OK öffnet Profil wechseln, Server und Einstellungen. */
 @Composable
-private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, onClick: () -> Unit) {
+private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val env = LocalMedia.current
     var account by remember { mutableStateOf(env.cache["account"] as PlexUser?) }
     // Nach Profilwechsel (reset leert den Speicher, refreshTick ändert sich) Name und Bild neu holen
@@ -299,7 +309,7 @@ private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Bo
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Row(
-        Modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(46.dp)).height(46.dp).clip(RoundedCornerShape(14.dp))
+        modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(46.dp)).height(46.dp).clip(RoundedCornerShape(14.dp))
             .background(if (focused) MediaUi.Focus else Color.Transparent)
             .focusProperties { canFocus = focused || canEnter() }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -316,12 +326,12 @@ private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Bo
 }
 
 @Composable
-private fun MenuItem(label: String, glyph: MediaGlyph, expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, onClick: () -> Unit) {
+private fun MenuItem(label: String, glyph: MediaGlyph, expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val fg = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White
     Row(
-        Modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(44.dp)).height(40.dp).clip(RoundedCornerShape(11.dp))
+        modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(44.dp)).height(40.dp).clip(RoundedCornerShape(11.dp))
             .background(if (focused) MediaUi.Focus else Color.Transparent)
             // Fokus kommt nur mit ◀ hinein – nicht, wenn beim Seitenwechsel die gewählte Kachel verschwindet
             .focusProperties { canFocus = focused || canEnter() }
@@ -354,7 +364,8 @@ private fun ServerError(onRetry: () -> Unit) {
 @Composable
 private fun Hero(item: PlexMediaItem?, modifier: Modifier = Modifier, kicker: String? = null, extra: @Composable ColumnScope.() -> Unit = {}) {
     val env = LocalMedia.current
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    // Einfache Box statt BoxWithConstraints: die Maße werden nicht gebraucht, und Box ist günstiger
+    Box(modifier.fillMaxWidth()) {
         val art = item?.backdropImage
         if (art != null) Box(
             Modifier.align(Alignment.TopEnd).fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
@@ -479,7 +490,7 @@ private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory,
     if (items.isEmpty()) return
     Column {
         RowTitle(title)
-        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             items(items, key = { it.ratingKey ?: it.key }) { it ->
                 val k = "$rowKey/${it.ratingKey}"
                 if (landscape) LandscapeCard(it, 232.dp, it.displayTitle, it.episodeLine ?: it.remainingMinutes?.let { r -> tr("noch %s").format(formatMinutes(r)) },
@@ -831,15 +842,20 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                     current.remainingMinutes?.let { Text(tr("noch %s").format(formatMinutes(it)), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp)) }
                 }
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Die Knöpfe dürfen breiter sein als die Textspalte – sonst wird der letzte abgeschnitten (eckig) oder fehlt
+                Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val key = current.ratingKey
                     GlassChip(if (resumable) tr("Fortsetzen") else tr("Abspielen"), { key?.let { env.actions.play(it, if (resumable) -1 else 0) } },
                         icon = Icons.Outlined.PlayArrow, modifier = Modifier.remembered(mem, "btn/play"))
                     if (resumable) GlassChip(tr("Von vorne"), { key?.let { env.actions.play(it, 0) } }, icon = Icons.Outlined.RestartAlt, modifier = Modifier.remembered(mem, "btn/restart"))
                     GlassChip(tr("Gesehen"), {
                         val k = key ?: return@GlassChip
-                        scope.launch { if (env.source.setWatched(k, !watched)) watchedOverride = watchedOverride + (k to !watched) }
-                    }, icon = if (watched) Icons.Outlined.Check else Icons.Outlined.VisibilityOff, selected = watched, modifier = Modifier.remembered(mem, "btn/watched"))
+                        if (!watched) scope.launch { if (env.source.setWatched(k, true)) watchedOverride = watchedOverride + (k to true) }
+                    }, icon = Icons.Outlined.Check, selected = watched, modifier = Modifier.remembered(mem, "btn/watched"))
+                    GlassChip(tr("Ungesehen"), {
+                        val k = key ?: return@GlassChip
+                        if (watched) scope.launch { if (env.source.setWatched(k, false)) watchedOverride = watchedOverride + (k to false) }
+                    }, icon = Icons.Outlined.VisibilityOff, selected = !watched, modifier = Modifier.remembered(mem, "btn/unwatched"))
                     if (main.guid != null) GlassChip(tr("Watchlist"), {
                         val on = onWatchlist != true
                         scope.launch {
@@ -889,12 +905,12 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                 }
             } else Spacer(Modifier.height(30.dp))
         }
-        if (moreOpen) MoreDialog(current, main, watched, onClose = { moreOpen = false; runCatching { mem.req("btn/more").requestFocus() } },
+        if (moreOpen) MoreDialog(current, main, onClose = { moreOpen = false; runCatching { mem.req("btn/more").requestFocus() } },
             onInfo = { moreOpen = false; infoOpen = true },
-            onToggleWatched = {
+            onSetWatched = { w ->
                 moreOpen = false
                 val k = current.ratingKey ?: return@MoreDialog
-                scope.launch { if (env.source.setWatched(k, !watched)) watchedOverride = watchedOverride + (k to !watched) }
+                scope.launch { if (env.source.setWatched(k, w)) watchedOverride = watchedOverride + (k to w) }
             })
         if (infoOpen) InfoDialog(current, main, info) { infoOpen = false; runCatching { mem.req("btn/more").requestFocus() } }
     }
@@ -949,7 +965,7 @@ private fun DialogRow(label: String, icon: ImageVector, modifier: Modifier = Mod
 
 /** „⋯“: Infos, gesehen/ungesehen, Player für diesen Titel, in der Plex-App öffnen. */
 @Composable
-private fun MoreDialog(current: PlexMediaItem, main: PlexMediaItem, watched: Boolean, onClose: () -> Unit, onInfo: () -> Unit, onToggleWatched: () -> Unit) {
+private fun MoreDialog(current: PlexMediaItem, main: PlexMediaItem, onClose: () -> Unit, onInfo: () -> Unit, onSetWatched: (Boolean) -> Unit) {
     val env = LocalMedia.current
     val ctx = LocalContext.current
     val titleKey = current.grandparentRatingKey ?: main.ratingKey ?: current.ratingKey ?: ""
@@ -960,7 +976,8 @@ private fun MoreDialog(current: PlexMediaItem, main: PlexMediaItem, watched: Boo
         Text(if (current.isEpisode) current.title else main.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(12.dp))
         DialogRow(tr("Infos zur Datei"), Icons.Outlined.Info, Modifier.focusRequester(f), onClick = onInfo)
-        DialogRow(if (watched) tr("Als ungesehen markieren") else tr("Als gesehen markieren"), if (watched) Icons.Outlined.VisibilityOff else Icons.Outlined.Check, onClick = onToggleWatched)
+        DialogRow(tr("Als gesehen markieren"), Icons.Outlined.Check) { onSetWatched(true) }
+        DialogRow(tr("Als ungesehen markieren"), Icons.Outlined.VisibilityOff) { onSetWatched(false) }
         val engines = listOf(PlayerSettings.ENGINE_AUTO, PlayerSettings.ENGINE_MPV, PlayerSettings.ENGINE_MEDIA3).filter { it != PlayerSettings.ENGINE_MPV || PlayerSettings.mpvSupported }
         DialogRow(tr("Player für diesen Titel"), Icons.Outlined.Tune, value = when (engine) {
             PlayerSettings.ENGINE_MPV -> "mpv"; PlayerSettings.ENGINE_MEDIA3 -> "Android"; else -> tr("Automatisch")

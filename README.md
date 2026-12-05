@@ -175,3 +175,7 @@ Permanently via ADB (recommended):
 adb shell cmd package set-home-activity app.amoenus.launcher/.MainActivity
 ```
 Or on the device: Settings → Device Preferences → Accessibility → turn on "Amoenus Home button".
+
+## Developer
+Amoenus Launcher is developed by **Lutor** – [github.com/Lutor-pl](https://github.com/Lutor-pl).
+Copyright © 2026 Lutor.

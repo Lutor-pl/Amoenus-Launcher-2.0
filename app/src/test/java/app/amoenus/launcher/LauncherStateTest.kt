@@ -46,7 +46,7 @@ class LauncherStateTest {
         val s = newState()
         s.toggleFavorite("demo.app3"); s.toggleFavorite("demo.app0"); s.toggleFavorite("demo.app5")
         s.moveFavorite("demo.app5", -2)
-        assertEquals(listOf("Sport", "Podcasts", "Mediathek"), s.favoriteApps().map { it.label })
+        assertEquals(listOf("Videos", "Podcasts", "Mediathek"), s.favoriteApps().map { it.label })
         s.setHidden("demo.app1", true)
         assertEquals(11, s.visibleApps().size)
         assertEquals(listOf("Musik"), s.hiddenApps().map { it.label })

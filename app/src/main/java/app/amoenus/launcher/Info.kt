@@ -111,6 +111,7 @@ fun InfoPanel(versionName: String) {
                 Column(Modifier.weight(1.1f).padding(end = 18.dp)) {
                     Text("Amoenus Launcher", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Text(tr("lateinisch für „lieblich, anmutig“") + "  ·  " + tr("Version") + " $versionName", fontSize = 9.sp, color = Glass.TextDim, modifier = Modifier.padding(top = 2.dp))
+                    Text(tr("Entwickelt von %s").format("Lutor"), fontSize = 9.sp, color = Glass.TextDim, modifier = Modifier.padding(top = 1.dp))
                     Text(tr("Für alle, die mit ihrem Launcher unzufrieden sind."), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(top = 12.dp))
                     Text(tr("Entstanden, weil mir die üblichen Startseiten zu voll, zu langsam und zu werbelastig waren: schön, einfach zu bedienen und nur das, was du wirklich schauen willst."),
                         fontSize = 9.5.sp, color = InfoText, lineHeight = 14.sp, modifier = Modifier.padding(top = 3.dp))
@@ -119,7 +120,8 @@ fun InfoPanel(versionName: String) {
                         fontSize = 9.5.sp, color = InfoText, lineHeight = 14.sp, modifier = Modifier.padding(top = 3.dp))
                     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         listOf(
-                            "Plex-Kanäle: Neu bei Plex und Plex Weiterschauen",
+                            "Mediatheken mit eigenem Plex-Player",
+                            "Plex Player: Neu bei Plex und Plex Weiterschauen",
                             "Favoritenleiste mit 3 bis 8 Apps",
                             "Benutzerprofile für die ganze Familie, mit PIN",
                             "Eigene Fotos als Hintergrund (TV oder USB)",

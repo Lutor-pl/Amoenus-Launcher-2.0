@@ -483,6 +483,8 @@ class PlexImages(context: Context, private val library: PlexLibrary) : ImageSour
                 // Liegt eine kaputte Datei im Zwischenspeicher, wird sie verworfen und neu geholt
                 decode(f) ?: run {
                     f.delete()
+                    // Android kann den Zwischenspeicher samt Ordner jederzeit leeren – dann neu anlegen
+                    if (!dir.exists()) dir.mkdirs()
                     val tmp = File(dir, "$n.part")
                     val code = runCatching { fetch(library.imageUrl(path, w, h), tmp) }
                         .onFailure { android.util.Log.w("AmoenusImg", "Bild fehlgeschlagen: $path – ${it.javaClass.simpleName}: ${it.message}") }

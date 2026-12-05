@@ -194,7 +194,7 @@ fun HomeScreen(
         if (!covered) Box(Modifier.fillMaxSize().clipToBounds()) {
             // ------------------------------------------------ Seite 1
             Box(
-                Modifier.fillMaxWidth().height(pageH).offset(y = -shift)
+                Modifier.fillMaxWidth().height(pageH).offset { androidx.compose.ui.unit.IntOffset(0, (-shift).roundToPx()) }
                     .onFocusChanged { if (it.hasFocus) page = 0 },
             ) {
                 if (showBanner) {
@@ -241,7 +241,7 @@ fun HomeScreen(
             // ------------------------------------------------ Seite 2: Weiterschauen
             if (showContinue) {
                 Box(
-                    Modifier.fillMaxWidth().height(pageH).offset(y = pageH - shift)
+                    Modifier.fillMaxWidth().height(pageH).offset { androidx.compose.ui.unit.IntOffset(0, (pageH - shift).roundToPx()) }
                         .onFocusChanged { if (it.hasFocus) page = 1 },
                 ) {
                     ContinueWatchingPage(plex, onPlayPlexItem, onRefreshPlex, dockFocus, continueFocus, continueRefreshFocus)

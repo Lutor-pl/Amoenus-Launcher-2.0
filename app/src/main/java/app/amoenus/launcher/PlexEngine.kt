@@ -457,7 +457,6 @@ class PlexEngine(private val context: Context) {
     // ------------------------------------------------------------------ Eingebauter Player
 
     /** Welche Folge bzw. welcher Film beim Abspielen gemeint ist (Serien: die zu öffnende Folge). */
-    fun playableKey(item: PlexMediaItem): String? = if (item.isShow) item.openEpisodeRatingKey else item.ratingKey
 
     /** Ist der Server gerade im Heimnetz erreichbar (private Adresse, auch als …plex.direct)? */
     val serverIsLocal: Boolean get() = runCatching {

@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -189,8 +190,12 @@ fun Kicker(text: String, color: Color = MediaUi.Orange) {
 /** Fokus-Rahmen für Bildkacheln (Poster, Folgen): leicht größer und heller Rand. */
 @Composable
 fun Modifier.focusFrame(focused: Boolean, shape: Shape = MediaUi.Card): Modifier {
-    val s by animateFloatAsState(if (focused) 1.06f else 1f, tween(150), label = "fs")
-    return this.scale(s).then(if (focused) Modifier.border(2.5.dp, MediaUi.Focus, shape) else Modifier)
+    // Wie die Favoritenleiste: im Fokus 10 % größer mit weichem Glühen in der Amoenus-Glasfarbe, ohne Rand
+    val s by animateFloatAsState(if (focused) 1.1f else 1f, tween(150), label = "fs")
+    return this.scale(s).then(
+        if (focused) Modifier.shadow(18.dp, shape, clip = false, ambientColor = Glass.Glow, spotColor = Glass.Glow)
+        else Modifier
+    )
 }
 
 /** Weicher Bildschirm-Hintergrund aus einem (klein geladenen, dadurch unscharfen) Bild. */
