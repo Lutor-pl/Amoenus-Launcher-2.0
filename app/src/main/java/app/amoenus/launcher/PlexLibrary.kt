@@ -273,19 +273,31 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
 
     override fun watchlistError(): String? = engine.lastDiscoverError
 
+    /**
+     * Ganze Watchlist in Seiten zu 50 Einträgen holen – Plex lehnt größere Seiten ab
+     * („Invalid value provided for x-plex-container-size“).
+     */
+    private fun watchlistGuidList(): List<String> {
+        val out = ArrayList<String>()
+        var start = 0
+        while (start < 1000) {
+            val c = engine.discover("/library/sections/watchlist/all?X-Plex-Container-Start=$start&X-Plex-Container-Size=50")?.optJSONObject("MediaContainer") ?: break
+            val arr = c.optJSONArray("Metadata") ?: JSONArray()
+            (0 until arr.length()).mapNotNullTo(out) { arr.optJSONObject(it)?.optString("guid")?.takeIf { g -> g.isNotBlank() } }
+            val total = c.optInt("totalSize", -1)
+            start += 50
+            if (arr.length() < 50 || (total >= 0 && start >= total)) break
+        }
+        return out
+    }
+
     override suspend fun watchlist(): Pair<List<PlexMediaItem>, Int>? = io {
-        val c = engine.discover("/library/sections/watchlist/all?X-Plex-Container-Start=0&X-Plex-Container-Size=300")?.optJSONObject("MediaContainer")
-        val arr = c?.optJSONArray("Metadata") ?: JSONArray()
-        val guids = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("guid")?.takeIf { g -> g.isNotBlank() } }
+        val guids = watchlistGuidList()
         val local = guids.mapNotNull { g -> runCatching { engine.metadata(container("/library/all?guid=${enc(g)}")).firstOrNull() }.getOrNull() }
         local to (guids.size - local.size)
     }
 
-    override suspend fun watchlistGuids(): Set<String>? = io {
-        val arr = engine.discover("/library/sections/watchlist/all?X-Plex-Container-Start=0&X-Plex-Container-Size=300")
-            ?.optJSONObject("MediaContainer")?.optJSONArray("Metadata") ?: JSONArray()
-        (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("guid")?.takeIf { g -> g.isNotBlank() } }.toSet()
-    }
+    override suspend fun watchlistGuids(): Set<String>? = io { watchlistGuidList().toSet() }
 
     override suspend fun setWatchlist(item: PlexMediaItem, on: Boolean): Boolean = io {
         // Die Watchlist kennt nur Plex-Kennungen (plex://movie/…). Ältere Zuordnungen (imdb, tmdb …) haben keine.
