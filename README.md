@@ -4,7 +4,7 @@
 
 ![Amoenus Launcher – demo: Continue watching, New on Plex, settings and wallpaper picker in frosted glass](screenshots/demo.gif)
 
-**Amoenus** (Latin for "lovely, graceful") is a lightweight, modern launcher for Android TV, written in Kotlin with Jetpack Compose for TV. Its main focus is **integration with your own Plex server**: Continue watching, new movies and new shows appear large on the home screen, and one press of OK takes you straight into the Plex app. On top of that you get user profiles for the whole family, a customizable favorites bar, weather, your own wallpapers and windows in frosted glass. The launcher is fast and light, and can fully replace the stock launcher if you want.
+**Amoenus** (Latin for "lovely, graceful") is a lightweight, modern launcher for Android TV, written in Kotlin with Jetpack Compose for TV. Its main focus is **integration with your own Plex server**: Continue watching, new movies and new shows appear large on the home screen. Since **version 2.0** Amoenus comes with its own **media libraries and a built-in player** – your Plex libraries in the Amoenus look, without going through the Plex app. On top of that you get user profiles for the whole family, a customizable favorites bar, weather, your own wallpapers and windows in frosted glass. The launcher is fast and light, and can fully replace the stock launcher if you want.
 
 **Tested on:**
 - **Philips UHD Android TV (2021/22), Android 11:** runs as the main launcher, with the stock launcher disabled (see [Disabling the stock launcher](#disabling-the-stock-launcher-philips-tv))
@@ -12,14 +12,27 @@
 
 ## Features
 
+### Media libraries & player (new in 2.0)
+- **Media libraries** as the first tile of the favorites bar: home, search, watchlist, history and all Plex libraries (movies, shows …)
+- **Laid out like a detail page:** large preview image top right, title, details, tech info (4K, HDR, audio, languages) and description – the rows sit at the bottom, image and text follow your selection
+- **Recommendation** for each library with an info button, followed by **Continue** and **Recently added**
+- **Continue watching, Continue and Watchlist play right away** from where you left off (shows: the episode in progress or the next one); stop or back takes you to the detail page
+- **Clean tiles** without captions, progress is shown as a bar above the row; titles only in the library grid
+- **Library grid** with sorting, "Unwatched", categories and an **alphabet bar** on the right to jump
+- **Detail page:** play/resume, from the start, watched/unwatched, watchlist, seasons and episodes, similar movies
+- **Built-in player** (mpv and Media3): Direct Play first, audio passthrough to AV receivers, chapters, skip intro, next episode, aspect ratio and zoom, quality menu, data-flow display
+- **Profile in the side menu:** switch Plex Home profiles, **server** with CPU, memory, bandwidth and current streams, video and audio, remote access with speed test
+- Smoked-glass windows, custom menu icons, tiles with the same glow as the favorites bar
+- Separate process for libraries and player – the launcher stays light
+
 ### Plex integration
-- Turn it on under Settings → Interface → Channels → **Plex channels** ("New on Plex" and "Plex Continue watching")
+- Turn it on under Settings → Interface → Player → **Plex Player** ("New on Plex" and "Plex Continue watching")
 - **Simple sign-in via plex.tv/link:** the TV shows a 4-digit code, you enter it on your phone or computer – no token copying. The access is stored encrypted on the device and never shared.
 - Finds your server automatically: at home on your local network, away (e.g. at a holiday flat) over the internet
 - Large hero banner on the home screen: **Continue watching**, **New on Plex (movies)** and **New on Plex (shows)**, browse with ◀ ▶
 - Title, year, runtime, age rating, score, genres and synopsis right in the launcher
-- "Continue watching" row with progress ("1 hr 15 min left")
-- OK opens the title in the Plex app; for shows it goes straight to the next episode
+- "Continue watching" row with a progress bar above the row
+- OK resumes the title right away in the built-in player (or opens it in the Plex app if that is selected as the player)
 - Automatic refresh, a "Refresh" button and an image cache so the home screen shows up instantly
 
 > 💡 **Tip for the best experience:** turn on automatic sign-in in the Plex app. Then OK takes you straight to your title, without the Plex user selection in between:
@@ -60,10 +73,33 @@
 - Quick access to the TV settings
 - **Info page** (Settings → Info): what Amoenus can do, plus an optional **tip** via PayPal QR code (5 €, 10 €, 20 € or a custom amount). Tips are voluntary and don't unlock any extra features – Amoenus is free and stays free.
 - **Home button:** a dedicated accessibility service "Amoenus Home button" for devices without a launcher picker
-- Lightweight: APK about 1.4 MB, images are released 30 s after the launcher goes to the background; own photos are scaled down to 1920 × 1080 on import
+- Lightweight: the launcher itself is small; the APK (about 25 MB) is almost entirely the player core. Images are released 30 s after the launcher goes to the background; own photos are scaled down to 1920 × 1080 on import
 
 ## Screenshots
 The screenshots show the German interface (profile screens in English).
+
+### Media libraries (2.0)
+The library screenshots come from the automated tests – with placeholders instead of real movie posters.
+
+| Recommendation | Continue |
+|---|---|
+| ![Recommendation](screenshots/v2/20-recommendation.jpg) | ![Continue](screenshots/v2/21-continue.jpg) |
+
+| Recently added | Libraries home |
+|---|---|
+| ![Recently added](screenshots/v2/22-recently-added.jpg) | ![Home](screenshots/v2/29-media-home.jpg) |
+
+| Show detail page | Movie detail page |
+|---|---|
+| ![Show](screenshots/v2/23-detail-show.jpg) | ![Movie](screenshots/v2/24-detail-movie.jpg) |
+
+| Library with alphabet bar | Watchlist |
+|---|---|
+| ![Library](screenshots/v2/25-library-alphabet.jpg) | ![Watchlist](screenshots/v2/26-watchlist.jpg) |
+
+| Server in the side menu | Launcher: Continue watching |
+|---|---|
+| ![Server](screenshots/v2/27-server.jpg) | ![Launcher](screenshots/v2/28-launcher-continue.jpg) |
 
 ### Home screen & Plex
 | New on Plex | Home screen |

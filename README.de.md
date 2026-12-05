@@ -4,7 +4,7 @@
 
 ![Amoenus Launcher – Demo: Weiterschauen, Neu bei Plex, Einstellungen und Hintergrundbild-Auswahl im Mattglas](screenshots/demo.gif)
 
-**Amoenus** (lateinisch für „lieblich, anmutig“) ist ein schlanker, moderner Launcher für Android TV, geschrieben in Kotlin mit Jetpack Compose for TV. Der Schwerpunkt liegt auf der **Integration mit deinem eigenen Plex-Server**: Weiterschauen, neue Filme und neue Serien erscheinen groß auf der Startseite, und mit einem Druck auf OK geht es direkt in die Plex-App. Dazu kommen Benutzerprofile für die ganze Familie, eine frei einstellbare Favoritenleiste, Wetter, eigene Hintergrundbilder und Fenster aus Mattglas. Der Launcher ist schnell und sparsam und ersetzt auf Wunsch den Original-Launcher komplett.
+**Amoenus** (lateinisch für „lieblich, anmutig“) ist ein schlanker, moderner Launcher für Android TV, geschrieben in Kotlin mit Jetpack Compose for TV. Der Schwerpunkt liegt auf der **Integration mit deinem eigenen Plex-Server**: Weiterschauen, neue Filme und neue Serien erscheinen groß auf der Startseite. Seit **Version 2.0** bringt Amoenus eigene **Mediatheken mit eingebautem Player** mit – deine Plex-Bibliotheken im Amoenus-Design, ohne Umweg über die Plex-App. Dazu kommen Benutzerprofile für die ganze Familie, eine frei einstellbare Favoritenleiste, Wetter, eigene Hintergrundbilder und Fenster aus Mattglas. Der Launcher ist schnell und sparsam und ersetzt auf Wunsch den Original-Launcher komplett.
 
 **Getestet auf:**
 - **Philips UHD Android TV (2021/22), Android 11:** läuft dort als Haupt-Launcher, ganz ohne den Original-Launcher (siehe [Original-Launcher deaktivieren](#original-launcher-deaktivieren-philips-tv))
@@ -12,14 +12,27 @@
 
 ## Funktionen
 
+### Mediatheken & Player (neu in 2.0)
+- **Mediatheken** als erste Kachel der Favoritenleiste: Startseite, Suche, Watchlist, Verlauf und alle Plex-Bibliotheken (Filme, Serien …)
+- **Aufbau wie eine Detailseite:** großes Vorschaubild oben rechts, darunter Titel, Angaben, Technik (4K, HDR, Ton, Sprachen) und Beschreibung – die Reihen stehen unten, Bild und Text wechseln beim Wischen
+- **Empfehlung** jeder Mediathek mit Info-Knopf, darunter **Fortsetzen** und **Zuletzt hinzugefügt**
+- **Weiterschauen, Fortsetzen und Watchlist spielen sofort** an der gemerkten Stelle weiter (Serien: angefangene bzw. nächste Folge); nach Stopp oder Zurück landet man auf der Detailseite
+- **Nackte Kacheln** ohne Beschriftung, der Fortschritt steht als Balken über der Reihe; Titel nur im Mediathek-Raster
+- **Mediathek-Raster** mit Sortierung, „Ungesehen“, Kategorien und **Buchstaben-Leiste** rechts zum Springen
+- **Detailseite:** Abspielen/Fortsetzen, Von vorne, Gesehen/Ungesehen, Watchlist, Staffeln und Folgen, ähnliche Filme
+- **Eingebauter Player** (mpv und Media3): Direct Play zuerst, Ton durchreichen an AV-Receiver, Kapitel, Vorspann überspringen, nächste Folge, Bildformat und Zoom, Qualitätsmenü, Anzeige des Datenflusses
+- **Profil im Seitenmenü:** Plex-Home-Profil wechseln, **Server** mit CPU, Arbeitsspeicher, Bandbreite und laufenden Wiedergaben, Video und Audio, Fernzugriff mit Messung
+- Rauchglas-Fenster, eigene Menü-Symbole, Kacheln mit Glühen wie in der Favoritenleiste
+- Eigener Prozess für Mediatheken und Player – der Launcher bleibt schlank
+
 ### Plex-Integration
-- Einschalten unter Einstellungen → Interface → Kanäle → **Plex-Kanäle** („Neu bei Plex“ und „Plex Weiterschauen“)
+- Einschalten unter Einstellungen → Interface → Player → **Plex Player** („Neu bei Plex“ und „Plex Weiterschauen“)
 - **Einfache Anmeldung über plex.tv/link:** Der Fernseher zeigt einen 4-stelligen Code, den du am Handy oder Computer eingibst – kein Token-Kopieren. Der Zugang wird verschlüsselt auf dem Gerät gespeichert und nicht weitergegeben.
 - Der Server wird automatisch gefunden: zu Hause im Heimnetz, unterwegs (z. B. in der Ferienwohnung) über das Internet
 - Großes Titelbild auf der Startseite: **Weiterschauen**, **neu bei Plex (Filme)** und **neu bei Plex (Serien)**, mit ◀ ▶ zum Blättern
 - Titel, Jahr, Laufzeit, FSK, Bewertung, Genres und Beschreibung direkt im Launcher
-- Reihe „Weiterschauen“ mit Fortschritt („noch 1 Std. 15 Min.“)
-- OK öffnet den Titel in der Plex-App, bei Serien gleich die nächste Folge
+- Reihe „Weiterschauen“ mit Fortschrittsbalken über der Reihe
+- OK spielt den Titel sofort im eingebauten Player weiter (oder öffnet ihn in der Plex-App, wenn sie als Player gewählt ist)
 - Automatische Aktualisierung, Knopf „Aktualisieren“ und Bild-Cache, damit die Startseite sofort da ist
 
 > 💡 **Tipp für das beste Erlebnis:** In der Plex-App die automatische Anmeldung einschalten. Dann bringt dich OK direkt zu deinem Titel, ohne dass die Plex-Benutzerauswahl dazwischenkommt:
@@ -60,10 +73,33 @@
 - Direkter Weg zu den TV-Einstellungen
 - **Info-Seite** (Einstellungen → Info): was Amoenus kann, dazu ein freiwilliges **Trinkgeld** per PayPal-QR-Code (5 €, 10 €, 20 € oder eigener Betrag). Das Trinkgeld schaltet keine zusätzlichen Funktionen frei – Amoenus ist kostenlos und bleibt es auch.
 - **Home-Taste:** eigene Bedienungshilfe „Amoenus Home-Taste“ für Geräte ohne Launcher-Auswahl
-- Sparsam: APK etwa 1,4 MB, Bilder werden 30 s nach dem Wechsel in den Hintergrund freigegeben, eigene Fotos beim Import auf 1920 × 1080 verkleinert
+- Sparsam: der Launcher selbst ist klein; die APK (etwa 25 MB) besteht fast nur aus dem Player-Kern. Bilder werden 30 s nach dem Wechsel in den Hintergrund freigegeben, eigene Fotos beim Import auf 1920 × 1080 verkleinert
 
 ## Screenshots
 Die Screenshots zeigen die deutsche Oberfläche (Profilseiten auf Englisch).
+
+### Mediatheken (2.0)
+Die Bilder der Mediatheken stammen aus den automatischen Tests – mit Platzhaltern statt echter Filmplakate.
+
+| Empfehlung | Fortsetzen |
+|---|---|
+| ![Empfehlung](screenshots/v2/20-recommendation.jpg) | ![Fortsetzen](screenshots/v2/21-continue.jpg) |
+
+| Zuletzt hinzugefügt | Startseite der Mediatheken |
+|---|---|
+| ![Zuletzt hinzugefügt](screenshots/v2/22-recently-added.jpg) | ![Startseite](screenshots/v2/29-media-home.jpg) |
+
+| Detailseite Serie | Detailseite Film |
+|---|---|
+| ![Serie](screenshots/v2/23-detail-show.jpg) | ![Film](screenshots/v2/24-detail-movie.jpg) |
+
+| Mediathek mit Buchstaben-Leiste | Watchlist |
+|---|---|
+| ![Mediathek](screenshots/v2/25-library-alphabet.jpg) | ![Watchlist](screenshots/v2/26-watchlist.jpg) |
+
+| Server im Seitenmenü | Launcher: Weiterschauen |
+|---|---|
+| ![Server](screenshots/v2/27-server.jpg) | ![Launcher](screenshots/v2/28-launcher-continue.jpg) |
 
 ### Startseite & Plex
 | Neu bei Plex | Startseite |
