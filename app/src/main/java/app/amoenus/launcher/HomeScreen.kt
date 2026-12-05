@@ -592,8 +592,9 @@ private fun ContinueWatchingPage(
     val item = focusedItem ?: return
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Bild des gewählten Titels: rechte Seite, zu allen Rändern weich
-        // Vorschaubild 16:9 bündig in der oberen rechten Ecke (89 % der Höhe, vorher 74 %), 95 % Deckkraft; weicher Übergang links und unten (30 %)
-        Box(Modifier.align(Alignment.TopEnd).height(maxHeight * 0.89f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true).alpha(0.95f).featherSides(left = 0.30f, bottom = 0.30f)) { PlexBackdrop(plex, item) }
+        // Vorschaubild 16:9 bündig in der oberen rechten Ecke – genau wie in den Mediatheken: 64 % der Höhe,
+        // weicher Übergang links und unten (32 %)
+        Box(Modifier.align(Alignment.TopEnd).height(maxHeight * 0.64f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true).featherSides(left = 0.32f, bottom = 0.32f)) { PlexBackdrop(plex, item) }
         Column(Modifier.padding(start = 48.dp, top = 40.dp).width(maxWidth * 0.5f)) {
             AnimatedContent(targetState = item, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "info") { it ->
                 Column {
