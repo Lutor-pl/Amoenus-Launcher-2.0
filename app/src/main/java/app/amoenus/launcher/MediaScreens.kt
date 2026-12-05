@@ -574,6 +574,9 @@ private fun HomePage(sections: List<PlexSection>) {
     @Suppress("UNCHECKED_CAST")
     val recent = remember { mutableStateMapOf<String, List<PlexMediaItem>>().apply { (env.cache["home.recent"] as Map<String, List<PlexMediaItem>>?)?.let { putAll(it) } } }
     var focusedItem by remember { mutableStateOf<PlexMediaItem?>(null) }
+    // Das große Bild wechselt erst nach einer halben Sekunde auf einer Kachel
+    var hoveredItem by remember { mutableStateOf<PlexMediaItem?>(null) }
+    LaunchedEffect(hoveredItem) { val h = hoveredItem ?: return@LaunchedEffect; delay(500); focusedItem = h }
     LaunchedEffect(env.refreshTick) {
         if (env.cache["home.tick"] == env.refreshTick) return@LaunchedEffect
         coroutineScope {
@@ -600,12 +603,12 @@ private fun HomePage(sections: List<PlexSection>) {
         else { val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
         PinnedRows(homeList) { LazyColumn(Modifier.fillMaxWidth().weight(1f), state = homeList, verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item(key = "cont") {
-                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { focusedItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(0)) { env.openItem(it) }
+                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(0)) { env.openItem(it) }
             }
             sections.forEachIndexed { si, s ->
                 item(key = "sec${s.key}") {
                     ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
-                        onFocusItem = { focusedItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(si + 1)) { env.openItem(it) }
+                        onFocusItem = { hoveredItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(si + 1)) { env.openItem(it) }
                 }
             }
         } } }
@@ -667,7 +670,13 @@ private fun RecommendedTab(section: PlexSection) {
         env.cache[ck] = Triple(rec, prog.orEmpty(), recent.orEmpty()); env.cache["$ck.tick"] = env.refreshTick
         loaded = true
     }
-    LaunchedEffect(rec) { env.setBackdrop(rec?.backdropImage) }
+    // Großes Vorschau-Fenster: zeigt erst die Empfehlung, dann die gewählte Kachel – erst nach einer halben
+    // Sekunde Verweilen, damit beim schnellen Durchwischen nicht jedes Bild geladen wird
+    var hovered by remember { mutableStateOf<PlexMediaItem?>(null) }
+    var preview by remember { mutableStateOf<PlexMediaItem?>(null) }
+    LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; delay(500); preview = h }
+    val shown = preview ?: rec
+    LaunchedEffect(shown) { env.setBackdrop(shown?.backdropImage) }
     LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/play") } }
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -679,16 +688,16 @@ private fun RecommendedTab(section: PlexSection) {
         val firstRow = if (rec != null) rows.firstOrNull() else null
         if (rec != null) item(key = "top") {
             Column(Modifier.fillParentMaxHeight().pinRow(0), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RecommendationCard(rec!!, mem)
+                RecommendationCard(shown ?: rec!!, mem, isRecommendation = shown == null || shown == rec)
                 firstRow?.let { (r, landscape) ->
-                    ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { env.setBackdrop(it.backdropImage) }, compact = true) { env.openItem(it) }
+                    ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true) { env.openItem(it) }
                 }
             }
         }
         rows.filter { it != firstRow }.forEachIndexed { i, (r, landscape) ->
             val index = (if (rec != null) 1 else 0) + i
             item(key = r.first) {
-                ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { env.setBackdrop(it.backdropImage) },
+                ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it },
                     modifier = Modifier.fillParentMaxHeight().pinRow(index)) { env.openItem(it) }
             }
         }
@@ -697,14 +706,16 @@ private fun RecommendedTab(section: PlexSection) {
 
 /** Große Empfehlungs-Kachel oben auf der Mediathek-Seite. */
 @Composable
-private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory) {
+private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory, isRecommendation: Boolean = true) {
     val env = LocalMedia.current
     Box(Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(176.dp).smokeGlass(RoundedCornerShape(20.dp))) {
         Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
-            PlexImage(env.images, item.backdropImage, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+            AnimatedContent(item.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "prev") { p ->
+                PlexImage(env.images, p, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+            }
         }
         Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.55f).fillMaxHeight()) {
-            Kicker(tr("Empfehlung"))
+            Kicker(if (isRecommendation) tr("Empfehlung") else if (item.isShow) heroKicker(item) else if (item.isEpisode) (item.grandparentTitle ?: tr("Serie")) else tr("Film"))
             Spacer(Modifier.height(4.dp))
             Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
