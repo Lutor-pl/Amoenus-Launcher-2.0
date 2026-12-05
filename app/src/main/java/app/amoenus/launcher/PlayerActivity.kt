@@ -226,13 +226,8 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun initialQuality(): Int {
         if (PlayerSettings.forceDirectPlay(this)) return 0
-        val remote = !plex.serverIsLocal
-        val max = PlayerSettings.remoteMax(this)
-        return when {
-            !PlayerSettings.directPlay(this) -> if (remote && max > 0) max else 20000
-            remote && max > 0 -> max
-            else -> 0
-        }
+        // Immer zuerst Original; die Qualität wählt man beim laufenden Film in der Bedienleiste
+        return if (!PlayerSettings.directPlay(this)) 20000 else 0
     }
 
     private fun createEngine(name: String, hwVideo: Boolean = true): Pair<VideoEngine, String> {

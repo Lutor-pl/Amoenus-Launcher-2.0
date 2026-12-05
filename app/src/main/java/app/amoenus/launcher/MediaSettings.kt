@@ -152,7 +152,6 @@ fun SettingsPage(env: MediaEnv, page: String) {
         "users" -> UsersPage(env)
         "servers" -> ServersPage(env)
         "video" -> VideoAudioPage(env)
-        "remote" -> RemoteQualityPage()
         "output" -> AudioOutputPage()
         "playback" -> PlaybackPage(env)
         "players" -> PlayersPage()
@@ -241,25 +240,22 @@ private fun ServersPage(env: MediaEnv) {
 @Composable
 private fun VideoAudioPage(env: MediaEnv) {
     val ctx = LocalContext.current
-    var remote by remember { mutableIntStateOf(PlayerSettings.remoteMax(ctx)) }
     var direct by remember { mutableStateOf(PlayerSettings.directPlay(ctx)) }
     var stream by remember { mutableStateOf(PlayerSettings.directStream(ctx)) }
     var force by remember { mutableStateOf(PlayerSettings.forceDirectPlay(ctx)) }
     var pass by remember { mutableStateOf(PlayerSettings.passthrough(ctx)) }
-    LaunchedEffect(env.refreshTick) { remote = PlayerSettings.remoteMax(ctx) }
     val output = remember(env.refreshTick) { PlayerSettings.audioOutput(ctx) }
     SetPage(tr("Video und Audio")) { first ->
         item { SetSection(tr("Qualität")) }
         item { SetRow(tr("Im Heimnetz"), {}, Modifier.focusRequester(first), tr("Immer Original – volle Qualität"), value = tr("Maximum")) }
         item {
-            SetRow(tr("Unterwegs (Fernzugriff)"), { env.open(MediaRoute.Settings("remote")) },
-                subtitle = if (remote == 0) tr("Erst Original, bei Stocken ein Vorschlag") else tr("Höchstens %s").format(PlayerSettings.qualityName(remote)),
-                value = if (remote == 0) tr("Original") else PlayerSettings.qualityName(remote).substringBefore(" ·"), chevron = true)
+            // Unterwegs: nur Direct Play erzwingen an/aus – die Qualität wählt man beim laufenden Film in der Bedienleiste
+            SetRow(tr("Unterwegs (Fernzugriff)"), { force = !force; PlayerSettings.setForceDirectPlay(ctx, force) },
+                subtitle = if (force) tr("Direct Play erzwungen – nie umwandeln") else tr("Erst Original, bei Stocken ein Vorschlag"), toggle = force)
         }
         item { SetSection(tr("Wiedergabe")) }
         item { SetRow(tr("Direct Play erlauben"), { direct = !direct; PlayerSettings.setDirectPlay(ctx, direct) }, subtitle = tr("Originaldatei ohne Umwandlung"), toggle = direct) }
         item { SetRow(tr("Direct Stream erlauben"), { stream = !stream; PlayerSettings.setDirectStream(ctx, stream) }, subtitle = tr("Beim Umwandeln bleibt das Bild, nur Ton und Container werden angepasst"), toggle = stream) }
-        item { SetRow(tr("Direct Play erzwingen"), { force = !force; PlayerSettings.setForceDirectPlay(ctx, force) }, subtitle = tr("Nie umwandeln – auch kein Vorschlag, wenn es stockt"), toggle = force) }
         item { SetSection(tr("Ton")) }
         item { SetRow(tr("Ton durchreichen"), { pass = !pass; PlayerSettings.setPassthrough(ctx, pass) }, subtitle = tr("Dolby und DTS unverändert an AV-Receiver oder Soundbar"), toggle = pass) }
         item {
@@ -270,22 +266,6 @@ private fun VideoAudioPage(env: MediaEnv) {
 }
 
 private fun outputName(o: String) = when (o) { "hdmi" -> "HDMI"; "optical" -> tr("Optisch"); else -> tr("Automatisch") }
-
-@Composable
-private fun RemoteQualityPage() {
-    val ctx = LocalContext.current
-    var sel by remember { mutableIntStateOf(PlayerSettings.remoteMax(ctx)) }
-    SetPage(tr("Unterwegs (Fernzugriff)"), tr("Höchstwert beim Umwandeln · Verbrauch pro Stunde")) { first ->
-        PlayerSettings.QUALITIES.forEach { q ->
-            item {
-                SetRow(if (q == 0) tr("Original (Direct Play)") else PlayerSettings.qualityName(q), { sel = q; PlayerSettings.setRemoteMax(ctx, q) },
-                    if (q == sel) Modifier.focusRequester(first) else Modifier,
-                    subtitle = if (q == 0) tr("Erst Original, bei Stocken ein Vorschlag") else null,
-                    value = if (q == 0) tr("wie Datei") else PlayerSettings.perHour(q), radio = q == sel)
-            }
-        }
-    }
-}
 
 @Composable
 private fun AudioOutputPage() {

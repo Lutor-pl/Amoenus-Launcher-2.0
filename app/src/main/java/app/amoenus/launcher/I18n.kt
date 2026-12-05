@@ -52,6 +52,7 @@ object I18n {
 
     private val T: Map<String, Array<String>> = mapOf(
         // Eingebauter Player (1.2)
+        "Direct Play erzwungen – nie umwandeln" to t("Direct Play forced – never transcode", "Wymuszony Direct Play – bez transkodowania", "Direct Play forzato – mai transcodificare", "Direct Play forcé – jamais de transcodage", "Direct Play forzado: nunca transcodificar"),
         "Ausgang" to t("Output", "Wyjście", "Uscita", "Sortie", "Salida"),
         "Automatisch (wie der Fernseher)" to t("Automatic (like the TV)", "Automatycznie (jak telewizor)", "Automatico (come il TV)", "Automatique (comme le téléviseur)", "Automático (como el TV)"),
         "Beim Umwandeln bleibt das Bild, nur Ton und Container werden angepasst" to t("When transcoding, the picture stays – only audio and container change", "Przy transkodowaniu obraz zostaje – zmienia się tylko dźwięk i kontener", "Durante la transcodifica l'immagine resta – cambiano solo audio e contenitore", "Lors du transcodage, l'image reste – seuls le son et le conteneur changent", "Al transcodificar, la imagen se mantiene: solo cambian audio y contenedor"),
