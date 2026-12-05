@@ -790,10 +790,12 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
             // Erste Seite: Empfehlungs-Kachel unter dem Kopf, die erste Reihe ganz unten
             if (rec != null) item(key = "top") {
                 Column(Modifier.fillParentMaxHeight().pinRow(0).padding(top = topInset + 14.dp)) {
+                    // Kachel sitzt direkt über der Reihe: gleicher Abstand wie zwischen Reihen-Titel und Kacheln
+                    Spacer(Modifier.weight(1f))
                     Box(Modifier.graphicsLayer { alpha = 1f - heroAlpha }.onFocusChanged { if (it.hasFocus) inRows = false }) {
                         RecommendationCard(rec!!, mem)
                     }
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(14.dp))
                     firstRow?.let { (r, landscape) ->
                         ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true,
                             modifier = rowFocus.focusRequester(firstRowFocus).focusGroup()) { open(r.first, it) }
