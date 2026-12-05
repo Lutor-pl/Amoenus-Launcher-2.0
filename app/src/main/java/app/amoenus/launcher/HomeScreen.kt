@@ -57,6 +57,8 @@ import androidx.compose.material.icons.outlined.WbCloudy
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -601,26 +603,25 @@ private fun ContinueWatchingPage(
                     it.summary?.takeIf { s -> s.isNotBlank() }?.let { s ->
                         Text(s, style = plexStyle(12f, color = PlexSummaryGrey, line = 1.45f).copy(shadow = PlexSummaryShadow), maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
                     }
-                    it.progress?.let { p ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
-                            Box(Modifier.width(210.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.25f))) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(Glass.PlexOrange))
-                            }
-                            it.remainingMinutes?.let { r -> Text(tr("noch %s").format(formatMinutes(r)), style = plexStyle(11f, FontWeight.Bold, color = PlexSoftWhite), modifier = Modifier.padding(start = 10.dp)) }
-                        }
-                    }
                 }
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = 28.dp)) {
-            // „Aktualisieren“ links über der Überschrift „Weiterschauen“
+            // Fortschritt des gewählten Titels über „Aktualisieren“, „Aktualisieren“ über der Überschrift „Weiterschauen“ –
+            // jeweils mit demselben Abstand
             Column(Modifier.fillMaxWidth().padding(start = 48.dp, end = 36.dp)) {
+                AnimatedContent(item.progress, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "prog") { p ->
+                    Box(Modifier.padding(bottom = 14.dp).width(232.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
+                        .background(if (p != null) Color.White.copy(alpha = 0.25f) else Color.Transparent)) {
+                        if (p != null) Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(Glass.PlexOrange))
+                    }
+                }
                 PlexRefreshRow(plex, onRefresh, Modifier.focusRequester(refreshFocus).verticalKeys(up = dockFocus, down = firstCard))
                 Text(tr("Weiterschauen"), style = plexStyle(13f, FontWeight.Bold, color = PlexSoftWhite), modifier = Modifier.padding(top = 14.dp))
             }
             LazyRow(
                 modifier = Modifier.verticalKeys(up = refreshFocus, down = null),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
                 contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
             ) {
                 itemsIndexed(items, key = { _, it -> it.key }) { i, it ->
@@ -639,33 +640,17 @@ private fun ContinueWatchingPage(
 
 @Composable
 private fun ContinueCard(plex: PlexEngine, item: PlexMediaItem, onFocus: () -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    val look = LocalLook.current
     val enabled = LocalArtworkEnabled.current
     val bmp by produceState(if (enabled) plex.cachedImage(item.landscapeImage, false) else null, item.landscapeImage, enabled) {
         value = if (enabled) plex.image(item.landscapeImage, false) else null
     }
-    Column(Modifier.width(200.dp)) {
-        Card(
-            onClick = onOpen,
-            modifier = modifier.fillMaxWidth().aspectRatio(16f / 9f).onFocusChanged { if (it.isFocused) onFocus() },
-            shape = CardDefaults.shape(TileShape),
-            colors = CardDefaults.colors(containerColor = Color.White.copy(alpha = 0.10f)),
-            scale = CardDefaults.scale(focusedScale = 1.06f),
-            border = CardDefaults.border(focusedBorder = Border.None),
-            glow = CardDefaults.glow(focusedGlow = Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp)),
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                bmp?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-                item.progress?.let { p ->
-                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.4f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(Glass.PlexOrange))
-                    }
-                }
-            }
-        }
-        Text(item.displayTitle, style = plexStyle(12f, FontWeight.Bold, color = PlexSoftWhite), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        val sub = listOfNotNull(item.episodeLine?.substringBeforeLast(" · "), item.remainingMinutes?.let { tr("noch %s").format(formatMinutes(it)) }).joinToString(" · ")
-        if (sub.isNotBlank()) Text(sub, style = plexStyle(10f, color = PlexSoftWhite.copy(alpha = 0.75f)), maxLines = 1)
+    // Gleiche Kachel wie „Weiterschauen“ in den Mediatheken: 232 dp breit, nackt (kein Text, kein Balken),
+    // im Fokus 10 % größer mit Glühen
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocus() }
+    DockTile(onOpen, interaction, modifier.width(232.dp).aspectRatio(16f / 9f)) {
+        bmp?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
 }
 

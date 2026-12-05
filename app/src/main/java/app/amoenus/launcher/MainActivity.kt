@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
                             onOpenAllApps = { panel = Panel.AllApps },
                             onOpenSettings = { panel = Panel.Settings },
                             onOpenPlexItem = ::playPlexItem,
-                            onPlayPlexItem = ::playPlexItem,
+                            onPlayPlexItem = ::resumePlexItem,
                             onOpenMedia = { safeStart(Intent(this@MainActivity, MediaActivity::class.java)) },
                             onRefreshPlex = { scope.launch { plex.refresh() } },
                             onVoiceSearch = ::voiceSearch,
@@ -422,6 +422,19 @@ class MainActivity : ComponentActivity() {
             item.isShow && item.ratingKey != null -> MediaActivity.openDetail(this, item.ratingKey!!, "show", item.openEpisodeRatingKey)
             item.ratingKey != null -> MediaActivity.openDetail(this, item.ratingKey!!, item.type ?: "movie", null)
             else -> openInPlex(item)
+        }
+    }
+
+    /**
+     * OK auf „Weiterschauen“ (Seite 2): sofort an der gemerkten Stelle weiterspielen. Nach Stopp oder Zurück geht
+     * es zur Detailseite in den Mediatheken. Ist eine andere Player-App eingestellt, gilt deren Weg.
+     */
+    private fun resumePlexItem(item: PlexMediaItem) {
+        val key = item.ratingKey
+        when {
+            PlayerSettings.externalApp(this) == PlayerSettings.PLEX_APP_PACKAGE -> openInPlex(item)
+            PlayerSettings.externalApp(this) != null || key == null -> playPlexItem(item)
+            else -> PlayerActivity.start(this, key, -1, toDetail = true)
         }
     }
 
