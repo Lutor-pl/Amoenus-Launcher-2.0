@@ -339,15 +339,24 @@ class PlayerActivity : ComponentActivity() {
         val bwLocal = remember { plex.serverIsLocal }
         LaunchedEffect(osd) { if (!osd) bwOpen = false }
         LaunchedEffect(s) {
+            // Gemessen wird, was dieser Prozess wirklich aus dem Netz empfängt – unabhängig vom Player
+            // (Media3 meldet bei Direct Play nichts, weil der Film ein einziger Download ohne Ende ist).
+            val uid = android.os.Process.myUid()
+            var lastRx = android.net.TrafficStats.getUidRxBytes(uid)
+            var lastAt = android.os.SystemClock.elapsedRealtime()
             while (true) {
+                delay(1000)
                 val e = s.engine
-                val now = e.inputBps
+                val rx = android.net.TrafficStats.getUidRxBytes(uid)
+                val at = android.os.SystemClock.elapsedRealtime()
+                val measured = if (rx >= 0 && lastRx >= 0 && at > lastAt) (rx - lastRx).coerceAtLeast(0) * 8_000 / (at - lastAt) else null
+                lastRx = rx; lastAt = at
+                val now = measured ?: e.inputBps
                 bwNow = now
                 bwStream = e.streamBps ?: s.info.bitrate?.takeIf { it > 0 }?.times(1000L)
                 bwBuffer = e.bufferSec
                 bwHistory.add((now ?: 0L) / 1_000_000f)
                 if (bwHistory.size > 40) bwHistory.removeAt(0)
-                delay(1000)
             }
         }
         val skipFocus = remember { FocusRequester() }
