@@ -406,7 +406,8 @@ private fun RowProgress(item: PlexMediaItem?, alpha: Float = 1f) {
 
 /** Text oben links wie auf der Detailseite: Art, Titel, Angaben, Technik, Beschreibung und Fortschritt. */
 @Composable
-private fun HeroInfo(item: PlexMediaItem, modifier: Modifier = Modifier) {
+private fun HeroInfo(item: PlexMediaItem, modifier: Modifier = Modifier, kicker: String? = null, top: Dp = 28.dp,
+                     extra: @Composable ColumnScope.() -> Unit = {}) {
     val env = LocalMedia.current
     // Technik-Angaben (4K, HDR, Ton …) einmal je Titel laden und merken
     var info by remember(item.ratingKey) { mutableStateOf(item.ratingKey?.let { env.cache["info/$it"] as PlexMediaInfo? }) }
@@ -415,9 +416,9 @@ private fun HeroInfo(item: PlexMediaItem, modifier: Modifier = Modifier) {
         if (info == null && !item.isShow && !item.isSeason) env.source.mediaInfo(k)?.let { info = it; env.cache["info/$k"] = it }
     }
     AnimatedContent(item, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) }, label = "heroInfo",
-        modifier = modifier.padding(start = 36.dp, top = 28.dp).fillMaxWidth(0.54f)) { it ->
+        modifier = modifier.padding(start = 36.dp, top = top).fillMaxWidth(0.54f)) { it ->
         Column {
-            Kicker(if (it.isEpisode) listOfNotNull(it.grandparentTitle, it.parentIndex?.let { n -> tr("Staffel %d").format(n) },
+            Kicker(kicker ?: if (it.isEpisode) listOfNotNull(it.grandparentTitle, it.parentIndex?.let { n -> tr("Staffel %d").format(n) },
                 it.index?.let { n -> tr("Folge %d").format(n) }).joinToString(" · ") else heroKicker(it))
             Spacer(Modifier.height(6.dp))
             Text(if (it.isEpisode) it.title else it.displayTitle ?: it.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
@@ -429,6 +430,7 @@ private fun HeroInfo(item: PlexMediaItem, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(8.dp))
                 Text(s, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
             }
+            extra()
         }
     }
 }
@@ -738,6 +740,8 @@ private fun SectionPage(section: PlexSection) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     var headerH by remember { mutableStateOf(66.dp) }
     Box(Modifier.fillMaxSize()) {
+    // Empfehlungen zuerst zeichnen – das große Bild liegt dann unter der Kopfzeile mit den Reitern
+    if (tab == SectionTab.Recommended) RecommendedTab(section, headerH, firstRowFocus, { hasFirstRow = it }) { heroMode = it }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().graphicsLayer { alpha = headerAlpha }
             .onSizeChanged { headerH = with(density) { it.height.toDp() } }
@@ -758,7 +762,6 @@ private fun SectionPage(section: PlexSection) {
             }
         }
     }
-    if (tab == SectionTab.Recommended) RecommendedTab(section, headerH, firstRowFocus, { hasFirstRow = it }) { heroMode = it }
     }
 }
 
@@ -784,8 +787,8 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
         env.cache[ck] = Triple(rec, prog.orEmpty(), recent.orEmpty()); env.cache["$ck.tick"] = env.refreshTick
         loaded = true
     }
-    // Oben die Empfehlung als große Kachel. Geht es nach unten in eine Reihe, zeigt die Seite Bild und Text des
-    // gewählten Titels wie die Detailseite, die Reihe steht ganz unten. Beim Wischen wechselt beides erst nach einer
+    // Oben die Empfehlung im selben Aufbau wie die Reihen (großes Bild, schwebender Text) mit einem Info-Knopf.
+    // Geht es nach unten in eine Reihe, zeigen Bild und Text den gewählten Titel, die Reihe steht ganz unten. Beim Wischen wechselt beides erst nach einer
     // halben Sekunde, damit beim schnellen Durchwischen nicht jedes Bild geladen wird
     var inRows by remember { mutableStateOf(false) }
     var hovered by remember { mutableStateOf<PlexMediaItem?>(null) }
@@ -804,7 +807,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
     // „Fortsetzen“ spielt sofort an der gemerkten Stelle weiter, alles andere öffnet die Detailseite
     val open = { row: String, it: PlexMediaItem -> if (row == "prog") env.resume(it) else env.openItem(it) }
     Box(Modifier.fillMaxSize()) {
-        HeroArt(if (inRows) shown else null, Modifier.graphicsLayer { alpha = heroAlpha })
+        HeroArt(shown)
         if (inRows) shown?.let { HeroInfo(it, Modifier.graphicsLayer { alpha = heroAlpha }) }
         PinnedRows(listState) { LazyColumn(Modifier.fillMaxSize(), state = listState) {
             val rows = listOf(Triple("prog", tr("Fortsetzen"), prog.orEmpty()) to true, Triple("recent", tr("Zuletzt hinzugefügt"), recent.orEmpty()) to false)
@@ -812,19 +815,19 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
             val firstRow = if (rec != null) rows.firstOrNull() else null
             // Erste Seite: Empfehlungs-Kachel unter dem Kopf, die erste Reihe ganz unten
             if (rec != null) item(key = "top") {
-                Column(Modifier.fillParentMaxHeight().pinRow(0).padding(top = topInset + 14.dp)) {
-                    // Kachel immer an derselben Stelle unter den Reitern, gleich groß; die Reihe folgt mit demselben
-                    // Abstand wie zwischen Reihen-Titel und Kacheln (Querformat-Kacheln enden dadurch etwas höher)
+                Column(Modifier.fillParentMaxHeight().pinRow(0).padding(top = topInset)) {
                     Box(Modifier.graphicsLayer { alpha = 1f - heroAlpha }.onFocusChanged { if (it.hasFocus) inRows = false }) {
-                        RecommendationCard(rec!!, mem)
+                        HeroInfo(rec!!, kicker = tr("Empfehlung"), top = 6.dp) {
+                            Spacer(Modifier.height(12.dp))
+                            GlassChip(tr("Info"), { env.openItem(rec!!) }, icon = Icons.Outlined.Info, modifier = Modifier.remembered(mem, "rec/info"))
+                        }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.weight(1f))
                     firstRow?.let { (r, landscape) ->
                         RowProgress(shown, heroAlpha)
                         ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = r.first == "prog",
                             modifier = rowFocus.focusRequester(firstRowFocus).focusGroup()) { open(r.first, it) }
                     }
-                    Spacer(Modifier.weight(1f))
                 }
             }
             // Weitere Reihen: jede eine eigene Seite, die Reihe ganz unten
@@ -840,45 +843,6 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                 }
             }
         } }
-    }
-}
-
-/** Große Empfehlungs-Kachel oben auf der Mediathek-Seite. */
-@Composable
-private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory) {
-    val env = LocalMedia.current
-    val shape = RoundedCornerShape(20.dp)
-    // Das ganze Fenster ist eine Kachel: OK öffnet den gezeigten Film bzw. die Serie. Gleiche Karte wie die
-    // Favoritenleiste (leichtes Vergrößern, Glühen), keine Knöpfe – dafür mehr Platz für die Beschreibung.
-    androidx.tv.material3.Card(
-        onClick = { env.openItem(item) },
-        modifier = Modifier.padding(horizontal = 36.dp).fillMaxWidth().height(176.dp).remembered(mem, "rec/info"),
-        shape = androidx.tv.material3.CardDefaults.shape(shape),
-        // Dunkler Grund, damit das Glühen nur am Rand leuchtet und nicht durch das Rauchglas scheint
-        colors = androidx.tv.material3.CardDefaults.colors(containerColor = MediaUi.Bg, focusedContainerColor = MediaUi.Bg,
-            pressedContainerColor = MediaUi.Bg),
-        scale = androidx.tv.material3.CardDefaults.scale(focusedScale = 1.02f),
-        border = androidx.tv.material3.CardDefaults.border(focusedBorder = androidx.tv.material3.Border.None),
-        glow = androidx.tv.material3.CardDefaults.glow(focusedGlow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp)),
-    ) {
-        Box(Modifier.fillMaxSize().smokeGlass(shape)) {
-            Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
-                AnimatedContent(item.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "prev") { p ->
-                    PlexImage(env.images, p, 640, 360, Modifier.fillMaxSize(), placeholder = Color.Transparent)
-                }
-            }
-            Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.66f).fillMaxHeight()) {
-                Kicker(tr("Empfehlung"))
-                Spacer(Modifier.height(4.dp))
-                Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                MetaLine(item)
-                item.summary?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(it, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 6, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
-                }
-            }
-        }
     }
 }
 
