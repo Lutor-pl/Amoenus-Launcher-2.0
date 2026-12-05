@@ -152,7 +152,7 @@ class PlayerActivity : ComponentActivity() {
     inner class PlaybackSession(val info: PlexPlayback, var engine: VideoEngine, engineName: String, val reason: String) {
         var engineName by mutableStateOf(engineName)
         /** 0 = Original (Direct Play), sonst kbit/s des umgewandelten Streams. */
-        var kbps by mutableIntStateOf(0)
+        var kbps by mutableIntStateOf(initialQuality())
         var transcodeSession: String? = null
         /** Beim umgewandelten Stream beginnt die Zeit des Players bei diesem Versatz. */
         var baseMs = 0L
@@ -182,7 +182,7 @@ class PlayerActivity : ComponentActivity() {
             } else {
                 val s = UUID.randomUUID().toString()
                 transcodeSession = s; baseMs = ms
-                engine.load(plex.hlsUrl(info, ms, kbps, s), 0)
+                engine.load(plex.hlsUrl(info, ms, kbps, s, PlayerSettings.directStream(this@PlayerActivity)), 0)
             }
         }
 
@@ -220,11 +220,26 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Startqualität nach „Video und Audio“: Original, außer Direct Play ist aus (dann umwandeln) oder unterwegs ist
+     * eine Höchstqualität gewählt. „Direct Play erzwingen“ gewinnt immer.
+     */
+    private fun initialQuality(): Int {
+        if (PlayerSettings.forceDirectPlay(this)) return 0
+        val remote = !plex.serverIsLocal
+        val max = PlayerSettings.remoteMax(this)
+        return when {
+            !PlayerSettings.directPlay(this) -> if (remote && max > 0) max else 20000
+            remote && max > 0 -> max
+            else -> 0
+        }
+    }
+
     private fun createEngine(name: String, hwVideo: Boolean = true): Pair<VideoEngine, String> {
         if (name == PlayerSettings.ENGINE_MPV && PlayerSettings.mpvSupported) {
             runCatching { return MpvEngine(this, PlayerSettings.passthrough(this), hwVideo) to PlayerSettings.ENGINE_MPV }
         }
-        return Media3Engine(this) to PlayerSettings.ENGINE_MEDIA3
+        return Media3Engine(this, PlayerSettings.audioOutput(this)) to PlayerSettings.ENGINE_MEDIA3
     }
 
     // ------------------------------------------------------------------------------------------ Oberfläche
@@ -319,6 +334,7 @@ class PlayerActivity : ComponentActivity() {
         val nextFocus = remember { FocusRequester() }
 
         val introMode = remember { PlayerSettings.introMode(ctx) }
+        val forceDirect = remember { PlayerSettings.forceDirectPlay(ctx) }
         var introSkipped by remember { mutableStateOf(false) }
         val intro = s.info.markers.firstOrNull { it.type == "intro" }?.takeIf { introMode != "off" }
         val credits = s.info.markers.firstOrNull { it.type == "credits" }
@@ -375,7 +391,7 @@ class PlayerActivity : ComponentActivity() {
                 val settled = System.currentTimeMillis() - s.settleAt > 6000
                 if (buffering && !wasBuffering && settled) { stalls++; stallSince = System.currentTimeMillis() }
                 val longStall = buffering && settled && stallSince > 0 && System.currentTimeMillis() - stallSince > 6000
-                if (s.kbps == 0 && !suggestionDeclined && suggestQuality == null && (stalls >= 2 || longStall)) {
+                if (s.kbps == 0 && !forceDirect && !suggestionDeclined && suggestQuality == null && (stalls >= 2 || longStall)) {
                     val orig = s.info.media.bitrate ?: 0
                     suggestQuality = when { orig > 30000 -> 20000; orig > 14000 -> 12000; orig > 9000 -> 8000; else -> 4000 }
                 }
@@ -740,7 +756,7 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun MenuPanel(content: @Composable ColumnScope.() -> Unit) {
         Column(
-            Modifier.padding(28.dp).fillMaxHeight().width(420.dp)
+            Modifier.padding(28.dp).fillMaxHeight().width(360.dp)
                 .clip(RoundedCornerShape(22.dp)).background(MediaUi.Bg.copy(alpha = 0.72f)).mediaGlass(RoundedCornerShape(22.dp))
                 .trapFocus().padding(vertical = 24.dp, horizontal = 16.dp),
             content = content,

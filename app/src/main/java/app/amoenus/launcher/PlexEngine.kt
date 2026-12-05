@@ -180,6 +180,12 @@ data class PlexPlayback(
     val titleKey get() = item.grandparentRatingKey ?: ratingKey
 }
 
+/** Plex-Konto bzw. Plex-Home-Benutzer. */
+data class PlexUser(val uuid: String, val title: String, val thumb: String?, val protected: Boolean, val admin: Boolean, val current: Boolean = false)
+
+/** Ein Plex-Server, den das Konto erreichen kann. */
+data class PlexServerInfo(val id: String, val name: String, val owned: Boolean, val hasLocal: Boolean, val active: Boolean)
+
 /** Plex-Anbindung: Token, Server-Suche, Abgleich (automatisch alle 6 h), Bild-Zwischenspeicher. */
 class PlexEngine(private val context: Context) {
     // Launcher und Mediatheken (eigener Prozess) teilen sich Anmeldung und Server-Adresse
@@ -190,6 +196,8 @@ class PlexEngine(private val context: Context) {
     private var token: String? = SecureStore.read(sp, "token")
     private var serverToken: String? = SecureStore.read(sp, "server_token")
     internal var serverUrl: String = sp.getString("server_url", "").orEmpty(); private set
+    /** Anzeigename des Servers (z. B. „Unraid“). */
+    var serverName: String? = sp.getString("server_name", null); private set
     private var machineIdentifier: String? = sp.getString("machine_id", null)
 
     var loading by mutableStateOf(false); private set
@@ -365,6 +373,8 @@ class PlexEngine(private val context: Context) {
                 serverToken = if (tok == token) null else tok
                 sp.edit().putString("server_url", url).apply()
                 SecureStore.write(sp, "server_token", serverToken)
+                runCatching { get("/").optJSONObject("MediaContainer")?.optString("friendlyName")?.takeIf { it.isNotBlank() } }.getOrNull()
+                    ?.let { serverName = it; sp.edit().putString("server_name", it).apply() }
                 return true
             }
         }
@@ -381,6 +391,8 @@ class PlexEngine(private val context: Context) {
             if (!server.optString("provides").contains("server")) continue
             val owned = server.optBoolean("owned")
             val tok = server.optString("accessToken").ifBlank { token.orEmpty() }
+            val chosen = sp.getString("server_id", null)
+            if (chosen != null && server.optString("clientIdentifier") != chosen) continue
             val conns = server.optJSONArray("connections") ?: continue
             for (j in 0 until conns.length()) {
                 val cn = conns.optJSONObject(j) ?: continue
@@ -510,11 +522,11 @@ class PlexEngine(private val context: Context) {
      * Vom Server umgewandelter HLS-Stream für unterwegs: Bild wird nur umgewandelt, wenn es die
      * Bitrate übersteigt (directStream), Ton wird wenn möglich durchgereicht. Beginnt bei [offsetMs].
      */
-    fun hlsUrl(p: PlexPlayback, offsetMs: Long, maxKbps: Int, session: String): String {
+    fun hlsUrl(p: PlexPlayback, offsetMs: Long, maxKbps: Int, session: String, directStream: Boolean = true): String {
         val res = PlayerSettings.resolutionFor(maxKbps)
         val q = linkedMapOf(
             "hasMDE" to "1", "path" to "/library/metadata/${p.ratingKey}", "mediaIndex" to "0", "partIndex" to "0",
-            "protocol" to "hls", "fastSeek" to "1", "directPlay" to "0", "directStream" to "1", "directStreamAudio" to "1",
+            "protocol" to "hls", "fastSeek" to "1", "directPlay" to "0", "directStream" to if (directStream) "1" else "0", "directStreamAudio" to "1",
             "videoQuality" to "100", "maxVideoBitrate" to maxKbps.toString(), "videoResolution" to res,
             "subtitles" to "auto", "subtitleSize" to "100", "audioBoost" to "100", "location" to "wan",
             "offset" to (offsetMs / 1000).toString(), "session" to session,
@@ -658,6 +670,91 @@ class PlexEngine(private val context: Context) {
         return try { c.responseCode } finally { c.disconnect() }
     }
 
+    // ------------------------------------------------------------------ Konto, Benutzer, Server
+
+    /** Anmeldung neu lesen – die Mediatheken (eigener Prozess) können den Plex-Benutzer oder Server gewechselt haben. */
+    fun reloadCredentials() {
+        @Suppress("DEPRECATION")
+        val fresh = context.getSharedPreferences("plex_engine" + Profiles.suffix, Context.MODE_MULTI_PROCESS)
+        token = SecureStore.read(fresh, "token")
+        serverToken = SecureStore.read(fresh, "server_token")
+        serverUrl = fresh.getString("server_url", "").orEmpty()
+    }
+
+    /** Angemeldetes Konto bzw. gerade gewählter Plex-Home-Benutzer. */
+    suspend fun account(): PlexUser? = withContext(Dispatchers.IO) {
+        runCatching {
+            val t = token ?: return@runCatching null
+            val o = JSONObject(read(open("https://plex.tv/api/v2/user", t, 10_000)))
+            PlexUser(o.optString("uuid"), o.optString("title").ifBlank { o.optString("username") }, o.optString("thumb").ifBlank { null },
+                o.optBoolean("protected"), o.optBoolean("homeAdmin", true), current = true)
+        }.getOrNull()
+    }
+
+    /** Benutzer von Plex Home (leer, wenn das Konto kein Plex Home hat). */
+    suspend fun homeUsers(): List<PlexUser>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val t = token ?: return@runCatching null
+            val me = runCatching { JSONObject(read(open("https://plex.tv/api/v2/user", t, 10_000))).optString("uuid") }.getOrNull()
+            val raw = read(open("https://plex.tv/api/v2/home/users", t, 10_000)).trim()
+            val arr = if (raw.startsWith("[")) JSONArray(raw) else JSONObject(raw).optJSONArray("users") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { u ->
+                PlexUser(u.optString("uuid"), u.optString("title").ifBlank { u.optString("username") }, u.optString("thumb").ifBlank { null },
+                    u.optBoolean("protected"), u.optBoolean("admin"), current = u.optString("uuid") == me)
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Zu einem Plex-Home-Benutzer wechseln (mit PIN, falls er eine hat). Danach gilt dessen Anmeldung für
+     * dieses Amoenus-Profil – auch im Launcher. Ergebnis: null = ok, sonst Fehlertext.
+     */
+    suspend fun switchUser(uuid: String, pin: String?): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val t = token ?: return@runCatching tr("Nicht angemeldet.")
+            val q = if (pin.isNullOrBlank()) "" else "?pin=" + URLEncoder.encode(pin, "UTF-8")
+            val c = open("https://plex.tv/api/v2/home/users/$uuid/switch$q", t, 12_000).apply { requestMethod = "POST" }
+            if (c.responseCode == 401 || c.responseCode == 403) { c.disconnect(); return@runCatching tr("Falsche PIN.") }
+            val o = JSONObject(read(c))
+            val newToken = o.optString("authToken").ifBlank { o.optString("authenticationToken") }
+            if (newToken.isBlank()) return@runCatching tr("Plex hat den Wechsel abgelehnt.")
+            token = newToken
+            SecureStore.write(sp, "token", newToken)
+            serverToken = null; SecureStore.write(sp, "server_token", null)
+            serverUrl = ""; sp.edit().remove("server_url").apply()
+            accountChanged(context)
+            if (findServer()) null else tr("Der Plex-Server antwortet nicht.")
+        }.getOrElse { tr("Plex ist gerade nicht erreichbar.") }
+    }
+
+    /** Server des Kontos (eigene zuerst). */
+    suspend fun servers(): List<PlexServerInfo>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val t = token ?: return@runCatching null
+            val devices = JSONArray(read(open("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1", t, 10_000)))
+            val current = runCatching { URL(serverUrl).host }.getOrNull()
+            (0 until devices.length()).mapNotNull { devices.optJSONObject(it) }.filter { it.optString("provides").contains("server") }.map { d ->
+                val conns = d.optJSONArray("connections") ?: JSONArray()
+                val hosts = (0 until conns.length()).mapNotNull { conns.optJSONObject(it) }.flatMap { listOf(runCatching { URL(it.optString("uri")).host }.getOrNull(), it.optString("address")) }
+                PlexServerInfo(d.optString("clientIdentifier"), d.optString("name"), d.optBoolean("owned"),
+                    (0 until conns.length()).any { conns.optJSONObject(it)?.optBoolean("local") == true },
+                    active = current != null && current in hosts)
+            }.sortedWith(compareBy({ !it.owned }, { it.name.lowercase() }))
+        }.getOrNull()
+    }
+
+    /** Server fest wählen (sonst: eigener Server, im Heimnetz zuerst). */
+    suspend fun chooseServer(id: String?): Boolean = withContext(Dispatchers.IO) {
+        sp.edit().apply { if (id == null) remove("server_id") else putString("server_id", id) }.apply()
+        serverUrl = ""; sp.edit().remove("server_url").apply()
+        serverToken = null; SecureStore.write(sp, "server_token", null)
+        accountChanged(context)
+        runCatching { findServer() }.getOrDefault(false)
+    }
+
+    /** Kennzeichen für den Launcher-Prozess: Anmeldung/Server neu lesen. */
+    private fun accountChanged(c: Context) { runCatching { java.io.File(c.filesDir, "plex_account_changed").writeText("1") } }
+
     /** Anfrage an Plex Discover (Watchlist im Plex-Konto) mit dem Konto-Token. */
     internal fun discover(path: String, method: String = "GET"): JSONObject? {
         val t = token ?: return null
@@ -680,6 +777,8 @@ class PlexEngine(private val context: Context) {
         val CARD = 480 to 270
         private const val CACHE_FILE = "plex_cache.json"
         const val CLIENT_ID = "amoenus-launcher-tv"
+        /** Hat die Mediatheken-Oberfläche Benutzer oder Server gewechselt? (einmalig abholen) */
+        fun takeAccountChanged(c: Context): Boolean = java.io.File(c.filesDir, "plex_account_changed").let { f -> f.exists().also { if (it) f.delete() } }
         const val PRODUCT = "Amoenus Launcher"
     }
 }

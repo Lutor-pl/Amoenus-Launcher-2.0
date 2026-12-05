@@ -81,6 +81,8 @@ sealed interface MediaRoute {
     data object Home : MediaRoute { override val id = "home" }
     data object Search : MediaRoute { override val id = "search" }
     data object Watchlist : MediaRoute { override val id = "watchlist" }
+    data object Account : MediaRoute { override val id = "account" }
+    data class Settings(val page: String) : MediaRoute { override val id = "set:$page" }
     data class Section(val section: PlexSection) : MediaRoute { override val id = "sec:${section.key}" }
     data class Detail(val item: PlexMediaItem, val focusEpisode: String? = null) : MediaRoute { override val id = "det:${item.ratingKey}" }
 }
@@ -114,6 +116,8 @@ class MediaEnv(
     val refreshTick: Int,
     /** Geladene Daten je Seite – damit „Zurück“ sofort und an derselben Stelle wieder da ist. */
     val cache: MutableMap<String, Any?>,
+    /** Nach Benutzer- oder Serverwechsel: alles neu laden und zur Startseite. */
+    val reset: () -> Unit = {},
 )
 
 /** Wurzel der Mediatheken: Hintergrund, Seitenmenü links, aktuelle Seite. */
@@ -140,11 +144,16 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
 
     fun open(r: MediaRoute) {
         // Menü-Ziele (Startseite, Suche, Mediathek) ersetzen den Verlauf, Detailseiten kommen oben drauf
-        if (r is MediaRoute.Detail) stack.add(r) else { stack.clear(); if (r != MediaRoute.Home) stack.add(MediaRoute.Home); stack.add(r) }
+        if (r is MediaRoute.Detail || r is MediaRoute.Settings) stack.add(r) else { stack.clear(); if (r != MediaRoute.Home) stack.add(MediaRoute.Home); stack.add(r) }
         menuOpen = false
     }
 
-    val env = MediaEnv(source, images, actions, ::open, { backdrop = it }, { memories.getOrPut(it) { FocusMemory() } }, refreshTick, cache)
+    var resetTick by remember { mutableIntStateOf(0) }
+    val env = MediaEnv(source, images, actions, ::open, { backdrop = it }, { memories.getOrPut(it) { FocusMemory() } }, refreshTick + resetTick * 1000, cache,
+        reset = {
+            cache.clear(); memories.clear(); sections = null; loadTick++; resetTick++
+            stack.clear(); stack.add(MediaRoute.Home)
+        })
 
     CompositionLocalProvider(LocalMedia provides env) {
         Box(
@@ -176,6 +185,8 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                             MediaRoute.Home -> HomePage(sections!!)
                             MediaRoute.Search -> SearchPage()
                             MediaRoute.Watchlist -> WatchlistPage()
+                            MediaRoute.Account -> AccountPage(env)
+                            is MediaRoute.Settings -> SettingsPage(env, top.page)
                             is MediaRoute.Section -> SectionPage(top.section)
                             is MediaRoute.Detail -> DetailPage(top.item, top.focusEpisode)
                         }
@@ -193,7 +204,8 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
 }
 
 private val MenuCollapsed = 76.dp
-private val MenuExpanded = 270.dp
+/** Aufgeklappt nur so breit wie die Schrift – mit gleichem Abstand links und rechts. */
+private val MenuExpanded = 214.dp
 
 // ================================================================================== Seitenmenü
 
@@ -218,12 +230,37 @@ private fun SideMenu(sections: List<PlexSection>, current: MediaRoute, open: Boo
                 .onFocusChanged { onOpenChange(it.hasFocus) },
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(if (open) tr("Mediatheken") else "", color = MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, modifier = Modifier.padding(start = 14.dp, bottom = 14.dp).height(22.dp))
+            ProfileTile(open, current.id == MediaRoute.Account.id, canEnter) { onPick(MediaRoute.Account) }
+            Spacer(Modifier.height(10.dp))
             entries.forEachIndexed { i, (route, label, icon) ->
                 if (i == 3) Box(Modifier.padding(vertical = 6.dp, horizontal = 10.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = if (open) 0.18f else 0f)))
                 MenuItem(label, icon, open, selected = route.id == currentKey, canEnter = canEnter) { onPick(route) }
             }
+        }
+    }
+}
+
+/** Oben im Menü: Profil (Plex-Konto). OK öffnet Profil wechseln, Server und Einstellungen. */
+@Composable
+private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Boolean, onClick: () -> Unit) {
+    val env = LocalMedia.current
+    var account by remember { mutableStateOf(env.cache["account"] as PlexUser?) }
+    LaunchedEffect(env.refreshTick) { if (account == null) env.source.account()?.let { account = it; env.cache["account"] = it } }
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (focused) MediaUi.Focus else Color.Transparent)
+            .focusProperties { canFocus = focused || canEnter() }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(account?.title, 30.dp, focused)
+        if (expanded) {
+            Spacer(Modifier.width(10.dp))
+            Text(account?.title ?: tr("Profil"), color = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -866,7 +903,7 @@ private fun MoreDialog(current: PlexMediaItem, main: PlexMediaItem, watched: Boo
     var engine by remember { mutableStateOf(PlayerSettings.titleEngine(ctx, titleKey) ?: PlayerSettings.ENGINE_AUTO) }
     val f = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { f.requestFocus() } }
-    DialogFrame(440.dp, onClose) {
+    DialogFrame(380.dp, onClose) {
         Text(if (current.isEpisode) current.title else main.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(12.dp))
         DialogRow(tr("Infos zur Datei"), Icons.Outlined.Info, Modifier.focusRequester(f), onClick = onInfo)
@@ -888,7 +925,7 @@ private fun InfoDialog(current: PlexMediaItem, main: PlexMediaItem, info: PlexMe
     val f = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(60); runCatching { f.requestFocus() } }
     val ctx = LocalContext.current
-    DialogFrame(640.dp, onClose) {
+    DialogFrame(560.dp, onClose) {
         Text(if (current.isEpisode) current.title else main.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         current.episodeLine?.let { Text(main.title + " · " + it, color = MediaUi.Dim, fontSize = 13.sp) }
         if (info == null) { Text(tr("Keine Angaben vom Server."), color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp)) }

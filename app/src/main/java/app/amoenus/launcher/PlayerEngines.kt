@@ -169,6 +169,41 @@ object PlayerSettings {
         if (sp(c).getString("engine_mode", null) == ENGINE_PLEX) putString("engine_mode", ENGINE_AUTO)
     }.apply()
 
+    // ---- Video und Audio (wie in den Plex-Einstellungen)
+    /** Höchstqualität unterwegs in kbit/s; 0 = Original (erst Original, bei Stocken kommt ein Vorschlag). */
+    fun remoteMax(c: Context) = sp(c).getInt("remote_max", 0)
+    fun setRemoteMax(c: Context, v: Int) = sp(c).edit().putInt("remote_max", v).apply()
+    fun directPlay(c: Context) = sp(c).getBoolean("direct_play", true)
+    fun setDirectPlay(c: Context, v: Boolean) = sp(c).edit().putBoolean("direct_play", v).apply()
+    fun directStream(c: Context) = sp(c).getBoolean("direct_stream", true)
+    fun setDirectStream(c: Context, v: Boolean) = sp(c).edit().putBoolean("direct_stream", v).apply()
+    /** Nie umwandeln – auch kein Vorschlag bei Stocken. */
+    fun forceDirectPlay(c: Context) = sp(c).getBoolean("force_direct", false)
+    fun setForceDirectPlay(c: Context, v: Boolean) = sp(c).edit().putBoolean("force_direct", v).apply()
+    /** Tonausgang: "auto", "hdmi" oder "optical" (nur Android-Player; mpv nutzt den Ausgang des Fernsehers). */
+    fun audioOutput(c: Context): String = sp(c).getString("audio_output", "auto")!!
+    fun setAudioOutput(c: Context, v: String) = sp(c).edit().putString("audio_output", v).apply()
+
+    /** Datenverbrauch pro Stunde für eine Bitrate, z. B. „≈ 3,6 GB“. */
+    fun perHour(kbps: Int): String {
+        val gb = kbps * 3600.0 / 8 / 1_000_000
+        return if (gb >= 10) "≈ %.0f GB".format(I18n.locale, gb) else "≈ %.1f GB".format(I18n.locale, gb)
+    }
+
+    /** Ausgänge, die der Fernseher meldet (HDMI / optisch). */
+    fun availableOutputs(c: Context): Set<String> = runCatching {
+        if (Build.VERSION.SDK_INT < 23) return emptySet()
+        val am = c.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).mapNotNull { d -> outputKind(d.type) }.toSet()
+    }.getOrDefault(emptySet())
+
+    fun outputKind(type: Int): String? = when (type) {
+        android.media.AudioDeviceInfo.TYPE_HDMI, android.media.AudioDeviceInfo.TYPE_HDMI_ARC -> "hdmi"
+        29 /* TYPE_HDMI_EARC */ -> "hdmi"
+        android.media.AudioDeviceInfo.TYPE_LINE_DIGITAL -> "optical"
+        else -> null
+    }
+
     /** Vorspann: "off" = nichts, "button" = Knopf „Vorspann überspringen“, "auto" = automatisch überspringen. */
     fun introMode(c: Context): String = sp(c).getString("intro_mode", "button")!!
     fun setIntroMode(c: Context, v: String) = sp(c).edit().putString("intro_mode", v).apply()
@@ -501,7 +536,7 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
 
 /** Googles Player (ExoPlayer/Media3) mit den Decodern des Geräts; Ton-Durchreichen entscheidet Android selbst. */
 @OptIn(UnstableApi::class)
-class Media3Engine(context: Context) : VideoEngine {
+class Media3Engine(context: Context, output: String = "auto") : VideoEngine {
     override val label = "Android"
     private val player: ExoPlayer = ExoPlayer.Builder(
         context,
@@ -509,6 +544,12 @@ class Media3Engine(context: Context) : VideoEngine {
     ).build().apply {
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         setHandleAudioBecomingNoisy(true)
+        // Gewählter Tonausgang (HDMI oder optisch), sofern der Fernseher ihn einzeln meldet
+        if (output != "auto" && Build.VERSION.SDK_INT >= 23) runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { PlayerSettings.outputKind(it.type) == output }
+                ?.let { setPreferredAudioDevice(it) }
+        }
     }
     override var error: String? = null; private set
     private var ended = false

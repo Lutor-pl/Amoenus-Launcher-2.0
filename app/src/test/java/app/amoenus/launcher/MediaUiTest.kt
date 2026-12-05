@@ -78,6 +78,12 @@ class FakeSource : MediaSource {
     override suspend fun watchlist() = movies.filter { it.guid in wl } to 1
     override suspend fun watchlistGuids() = wl.toSet()
     override suspend fun setWatchlist(item: PlexMediaItem, on: Boolean): Boolean { item.guid?.let { if (on) wl += it else wl -= it }; calls += "wl ${item.guid} $on"; return true }
+    override suspend fun account() = PlexUser("u1", "Slawek", null, false, true, true)
+    override suspend fun homeUsers() = listOf(PlexUser("u1", "Slawek", null, false, true, true), PlexUser("u2", "Kinder", null, true, false))
+    override suspend fun switchUser(uuid: String, pin: String?): String? { calls += "switch $uuid $pin"; return if (pin == "1234" || pin == null) null else "Falsche PIN." }
+    override suspend fun servers() = listOf(PlexServerInfo("a", "Unraid", true, true, true), PlexServerInfo("b", "Freund", false, false, false))
+    override suspend fun chooseServer(id: String?) = true
+    override fun serverLabel() = "Unraid" to true
     override suspend fun mediaInfo(ratingKey: String) = PlexMediaInfo(
         container = "mkv", videoCodec = "hevc", videoResolution = "4k", width = 3840, height = 1608, aspectRatio = 2.39,
         bitrate = 28400, size = 9_800_000_000,
@@ -219,14 +225,14 @@ class MediaUiTest {
         keys("R", "D", "OK")   // Kategorie per Fernbedienung wählen
         rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
         shot("13-nach-kategorie")
-        assertTrue("Menü ging nach Kategorie auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Mediatheken")).fetchSemanticsNodes().isEmpty())
+        assertTrue("Menü ging nach Kategorie auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Startseite")).fetchSemanticsNodes().isEmpty())
         keys("R", "OK")        // Film öffnen
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         shot("14-nach-film-klick")
-        assertTrue("Menü ging nach Film-Klick auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Mediatheken")).fetchSemanticsNodes().isEmpty())
+        assertTrue("Menü ging nach Film-Klick auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Startseite")).fetchSemanticsNodes().isEmpty())
         // ◀ am linken Rand öffnet es weiterhin
         keys("L", "L", "L", "L", "L", "L", "L", "L")
-        assertTrue("Menü geht mit ◀ nicht mehr auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Mediatheken")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("Menü geht mit ◀ nicht mehr auf", rule.onAllNodes(androidx.compose.ui.test.hasText("Startseite")).fetchSemanticsNodes().isNotEmpty())
         // Dialog: mit Pfeiltasten nicht hinaus
     }
 
@@ -259,6 +265,31 @@ class MediaUiTest {
     @Test fun watchlistPage() {
         start(MediaRoute.Watchlist)
         shot("17-watchlist")
+    }
+
+    @Test fun accountAndSettings() {
+        start(MediaRoute.Account)
+        shot("18-profil")
+        rule.onNodeWithText("Video und Audio").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        shot("19-video-audio")
+        rule.onNodeWithText("Unterwegs (Fernzugriff)").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        shot("20-unterwegs")
+        keys("BACK")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        keys("BACK")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("20b-nach-zurueck")
+        rule.onNodeWithText("Profil wechseln").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        rule.onNodeWithText("Kinder").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        shot("21-profil-pin")
+    }
+
+    @Test fun menuWithProfile() {
+        start()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        keys("L", "L", "L", "L", "L", "L", "L", "L", "L")
+        shot("22-menue-profil")
     }
 
     @Test fun search() {

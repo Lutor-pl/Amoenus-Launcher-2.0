@@ -121,6 +121,15 @@ interface MediaSource {
     suspend fun watchlist(): Pair<List<PlexMediaItem>, Int>?
     suspend fun watchlistGuids(): Set<String>?
     suspend fun setWatchlist(item: PlexMediaItem, on: Boolean): Boolean
+    // Konto
+    suspend fun account(): PlexUser?
+    suspend fun homeUsers(): List<PlexUser>?
+    /** null = ok, sonst Fehlertext. */
+    suspend fun switchUser(uuid: String, pin: String?): String?
+    suspend fun servers(): List<PlexServerInfo>?
+    suspend fun chooseServer(id: String?): Boolean
+    /** Name des Servers, mit dem gerade gesprochen wird, und ob im Heimnetz. */
+    fun serverLabel(): Pair<String?, Boolean>
 }
 
 /** Bilder für die Oberfläche. */
@@ -251,6 +260,13 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
         val id = item.guid?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return@io false
         engine.discover("/actions/${if (on) "addToWatchlist" else "removeFromWatchlist"}?ratingKey=$id", "PUT") != null
     } ?: false
+
+    override suspend fun account() = engine.account()
+    override suspend fun homeUsers() = engine.homeUsers()
+    override suspend fun switchUser(uuid: String, pin: String?) = engine.switchUser(uuid, pin)
+    override suspend fun servers() = engine.servers()
+    override suspend fun chooseServer(id: String?) = engine.chooseServer(id)
+    override fun serverLabel(): Pair<String?, Boolean> = engine.serverName to engine.serverIsLocal
 
     fun imageUrl(path: String, w: Int, h: Int) = engine.transcodeUrl(path, w, h)
 

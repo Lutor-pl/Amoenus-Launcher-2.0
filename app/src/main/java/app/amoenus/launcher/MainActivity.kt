@@ -345,7 +345,9 @@ class MainActivity : ComponentActivity() {
         artworkEnabled.value = true
         state.requestRefresh()
         // Zurück vom eigenen Player: Weiterschauen neu laden, sobald Plex den Fortschritt gespeichert hat
-        if (PlayerSettings.takePlexDirty(this)) lifecycleScope.launch { kotlinx.coroutines.delay(1500); plex.refresh() }
+        val accountChanged = PlexEngine.takeAccountChanged(this)
+        if (accountChanged) plex.reloadCredentials()
+        if (PlayerSettings.takePlexDirty(this) || accountChanged) lifecycleScope.launch { kotlinx.coroutines.delay(1500); plex.refresh() }
     }
 
     override fun onStop() {
