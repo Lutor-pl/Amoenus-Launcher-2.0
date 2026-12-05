@@ -52,7 +52,7 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
         PlexSection("3", "Filme HD", "movie"), PlexSection("4", "Filme UHD", "movie"))
     override suspend fun continueWatching() = listOf(episode(2, 4), movies[1].copy(viewOffset = 50 * 60000L), episode(1, 6).copy(grandparentTitle = "Kaltes Ufer", viewOffset = 10 * 60000L))
     override suspend fun recentlyAdded(section: PlexSection, count: Int) = if (section.isShows) shows else movies.shuffled(java.util.Random(section.key.hashCode().toLong()))
-    override suspend fun inProgress(section: PlexSection) = if (section.isShows) listOf(episode(2, 4)) else if (movieProgress) listOf(movies[1].copy(viewOffset = 50 * 60000L)) else emptyList()
+    override suspend fun inProgress(section: PlexSection) = if (section.isShows) listOf(episode(2, 4)) else if (movieProgress) listOf(movies[1].copy(viewOffset = 50 * 60000L), movies[5].copy(viewOffset = 20 * 60000L), movies[6].copy(viewOffset = 75 * 60000L)) else emptyList()
     override suspend fun recommendation(section: PlexSection) = (if (section.isShows) shows[1] else movies[2]).copy(openEpisodeRatingKey = "e1_1")
     override suspend fun page(section: PlexSection, start: Int, size: Int, sort: String, unwatched: Boolean, genre: String?): Pair<List<PlexMediaItem>, Int> {
         calls += "page $start $sort $unwatched $genre"
@@ -183,12 +183,35 @@ class MediaUiTest {
     }
 
     @Test fun moviesHdFortsetzen() {
-        start(MediaRoute.Section(PlexSection("1", "Filme HD", "movie")), FakeSource())
+        start(MediaRoute.Section(PlexSection("4", "Filme UHD", "movie")), FakeSource())
         rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
-        shot("44-filme-hd-empfehlung")
+        shot("44-filme-uhd-empfehlung")
         keys("D")
         rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
-        shot("45-filme-hd-fortsetzen-vorschau")
+        shot("45-filme-uhd-fortsetzen")
+        keys("R")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("46-filme-uhd-fortsetzen-gewischt")
+        keys("D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("47-filme-uhd-zuletzt")
+        keys("R", "R")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("48-filme-uhd-zuletzt-gewischt")
+        keys("U", "U")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("49-filme-uhd-zurueck-empfehlung")
+    }
+
+    @Test fun showsHero() {
+        start(MediaRoute.Section(PlexSection("1", "Serien", "show")), FakeSource())
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("50-serien-fortsetzen")
+        keys("D", "R")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        shot("51-serien-zuletzt")
     }
 
     @Test fun moviesRecommended() {

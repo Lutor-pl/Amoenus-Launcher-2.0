@@ -53,6 +53,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -372,30 +375,48 @@ private fun ServerError(onRetry: () -> Unit) {
 
 // ================================================================================== Bausteine
 
-/** Kopfbereich wie auf der Amoenus-Startseite: Bild oben rechts (weich auslaufend), Text oben links. */
+/** Großes Bild oben rechts wie auf der Detailseite (80 % Höhe, links und unten weich auslaufend). */
 @Composable
-private fun Hero(item: PlexMediaItem?, modifier: Modifier = Modifier, kicker: String? = null, extra: @Composable ColumnScope.() -> Unit = {}) {
+private fun HeroArt(item: PlexMediaItem?, modifier: Modifier = Modifier) {
     val env = LocalMedia.current
-    // Einfache Box statt BoxWithConstraints: die Maße werden nicht gebraucht, und Box ist günstiger
-    Box(modifier.fillMaxWidth()) {
-        val art = item?.backdropImage
-        if (art != null) Box(
-            Modifier.align(Alignment.TopEnd).fillMaxHeight().aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-                .featherSides(left = 0.32f, bottom = 0.32f)
-        ) { PlexImage(env.images, art, 960, 540, Modifier.fillMaxSize(), placeholder = Color.Transparent) }
-        if (item != null) AnimatedContent(item, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) }, label = "hero",
-            modifier = Modifier.padding(start = 36.dp, top = 30.dp).fillMaxWidth(0.52f)) { it ->
-            Column {
-                Kicker(kicker ?: heroKicker(it))
-                Spacer(Modifier.height(6.dp))
-                Text(it.displayTitle, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 32.sp)
-                Spacer(Modifier.height(6.dp))
-                MetaLine(it)
-                it.summary?.takeIf { s -> s.isNotBlank() }?.let { s ->
-                    Spacer(Modifier.height(8.dp))
-                    Text(s, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
-                }
-                extra()
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight(0.80f).aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+            .featherSides(left = 0.32f, bottom = 0.32f)) {
+            AnimatedContent(item?.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "heroArt") { p ->
+                if (p != null) PlexImage(env.images, p, 960, 540, Modifier.fillMaxSize(), placeholder = Color.Transparent)
+            }
+        }
+    }
+}
+
+/** Text oben links wie auf der Detailseite: Art, Titel, Angaben, Technik, Beschreibung und Fortschritt. */
+@Composable
+private fun HeroInfo(item: PlexMediaItem, modifier: Modifier = Modifier) {
+    val env = LocalMedia.current
+    // Technik-Angaben (4K, HDR, Ton …) einmal je Titel laden und merken
+    var info by remember(item.ratingKey) { mutableStateOf(item.ratingKey?.let { env.cache["info/$it"] as PlexMediaInfo? }) }
+    LaunchedEffect(item.ratingKey) {
+        val k = item.ratingKey ?: return@LaunchedEffect
+        if (info == null && !item.isShow && !item.isSeason) env.source.mediaInfo(k)?.let { info = it; env.cache["info/$k"] = it }
+    }
+    AnimatedContent(item, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) }, label = "heroInfo",
+        modifier = modifier.padding(start = 36.dp, top = 28.dp).fillMaxWidth(0.54f)) { it ->
+        Column {
+            Kicker(if (it.isEpisode) listOfNotNull(it.grandparentTitle, it.parentIndex?.let { n -> tr("Staffel %d").format(n) },
+                it.index?.let { n -> tr("Folge %d").format(n) }).joinToString(" · ") else heroKicker(it))
+            Spacer(Modifier.height(6.dp))
+            Text(if (it.isEpisode) it.title else it.displayTitle ?: it.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 31.sp)
+            Spacer(Modifier.height(6.dp))
+            MetaLine(it, withEpisode = false)
+            if (info != null && it.ratingKey == item.ratingKey) { Spacer(Modifier.height(8.dp)); TechBadges(info) }
+            it.summary?.takeIf { s -> s.isNotBlank() }?.let { s ->
+                Spacer(Modifier.height(8.dp))
+                Text(s, color = MediaUi.Soft.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+            }
+            if ((it.viewOffset ?: 0) > 0 && it.progress != null && !it.watched) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+                ProgressBar(it.progress ?: 0f, Modifier.width(180.dp))
+                it.remainingMinutes?.let { r -> Text(tr("noch %s").format(formatMinutes(r)), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp)) }
             }
         }
     }
@@ -645,18 +666,26 @@ private fun HomePage(sections: List<PlexSection>) {
         mem.restore(first)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Hero(focusedItem, Modifier.fillMaxHeight(0.36f))
-        if (cont == null) Box(Modifier.fillMaxWidth().weight(1f)) { MediaSpinner(Modifier.align(Alignment.Center)) }
+    // Wie die Detailseite: großes Bild oben rechts, Text oben links, die gewählte Reihe ganz unten
+    Box(Modifier.fillMaxSize()) {
+        HeroArt(focusedItem)
+        focusedItem?.let { HeroInfo(it) }
+        if (cont == null) MediaSpinner(Modifier.align(Alignment.Center))
         else { val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
-        PinnedRows(homeList) { LazyColumn(Modifier.fillMaxWidth().weight(1f), state = homeList, contentPadding = PaddingValues(top = 22.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        PinnedRows(homeList) { LazyColumn(Modifier.fillMaxSize(), state = homeList) {
             item(key = "cont") {
-                ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(0)) { env.openItem(it) }
+                Column(Modifier.fillParentMaxHeight().pinRow(0)) {
+                    Spacer(Modifier.weight(1f))
+                    ItemRow(tr("Weiterschauen"), cont.orEmpty(), mem, "cont", landscape = true, onFocusItem = { hoveredItem = it }, compact = true) { env.openItem(it) }
+                }
             }
             sections.forEachIndexed { si, s ->
                 item(key = "sec${s.key}") {
-                    ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
-                        onFocusItem = { hoveredItem = it }, modifier = Modifier.fillParentMaxHeight().pinRow(si + 1)) { env.openItem(it) }
+                    Column(Modifier.fillParentMaxHeight().pinRow(si + 1)) {
+                        Spacer(Modifier.weight(1f))
+                        ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
+                            onFocusItem = { hoveredItem = it }, compact = true) { env.openItem(it) }
+                    }
                 }
             }
         } } }
@@ -676,8 +705,17 @@ private fun SectionPage(section: PlexSection) {
     var genreTitle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val genre = genreKey?.let { PlexGenre(it, genreTitle) }
     val tabFocus = remember { FocusRequester() }
+    // Steht die Auswahl in den Empfehlungen auf einer Reihe, zeigt die Seite Bild und Text wie die Detailseite –
+    // der Kopf mit den Reitern blendet dann aus und kommt zurück, sobald es wieder nach oben geht
+    var heroMode by remember { mutableStateOf(false) }
+    val headerAlpha by androidx.compose.animation.core.animateFloatAsState(if (heroMode && tab == SectionTab.Recommended) 0f else 1f, tween(250), label = "head")
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var headerH by remember { mutableStateOf(66.dp) }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 36.dp, end = 36.dp, top = 22.dp, bottom = 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().graphicsLayer { alpha = headerAlpha }
+            .onSizeChanged { headerH = with(density) { it.height.toDp() } }
+            .padding(start = 36.dp, end = 36.dp, top = 22.dp, bottom = 0.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(section.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Row(Modifier.focusProperties { enter = { tabFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTab.entries.forEach { t ->
@@ -686,18 +724,19 @@ private fun SectionPage(section: PlexSection) {
                 }
             }
         }
-        Box(Modifier.fillMaxSize()) {
+        if (tab != SectionTab.Recommended) Box(Modifier.fillMaxSize()) {
             when (tab) {
-                SectionTab.Recommended -> RecommendedTab(section)
                 SectionTab.Library -> LibraryTab(section, genre, onClearGenre = { genreKey = null })
-                SectionTab.Categories -> CategoriesTab(section) { g -> genreKey = g.key; genreTitle = g.title; tab = SectionTab.Library }
+                else -> CategoriesTab(section) { g -> genreKey = g.key; genreTitle = g.title; tab = SectionTab.Library }
             }
         }
+    }
+    if (tab == SectionTab.Recommended) RecommendedTab(section, headerH) { heroMode = it }
     }
 }
 
 @Composable
-private fun RecommendedTab(section: PlexSection) {
+private fun RecommendedTab(section: PlexSection, topInset: Dp, onHeroMode: (Boolean) -> Unit) {
     val env = LocalMedia.current
     val mem = env.memory("rec:${section.key}")
     val ck = "rec:${section.key}"
@@ -718,43 +757,58 @@ private fun RecommendedTab(section: PlexSection) {
         env.cache[ck] = Triple(rec, prog.orEmpty(), recent.orEmpty()); env.cache["$ck.tick"] = env.refreshTick
         loaded = true
     }
-    // Großes Vorschau-Fenster: zeigt erst die Empfehlung, dann die gewählte Kachel – erst nach einer halben
-    // Sekunde Verweilen, damit beim schnellen Durchwischen nicht jedes Bild geladen wird
+    // Oben die Empfehlung als große Kachel. Geht es nach unten in eine Reihe, zeigt die Seite Bild und Text des
+    // gewählten Titels wie die Detailseite, die Reihe steht ganz unten. Beim Wischen wechselt beides erst nach einer
+    // halben Sekunde, damit beim schnellen Durchwischen nicht jedes Bild geladen wird
+    var inRows by remember { mutableStateOf(false) }
     var hovered by remember { mutableStateOf<PlexMediaItem?>(null) }
     var preview by remember { mutableStateOf<PlexMediaItem?>(null) }
-    LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; delay(500); preview = h }
-    val shown = preview ?: rec
+    LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; if (preview != null) delay(500); preview = h }
+    LaunchedEffect(inRows) { onHeroMode(inRows); if (!inRows) { preview = null; hovered = null } }
+    DisposableEffect(Unit) { onDispose { onHeroMode(false) } }
+    val shown = if (inRows) preview ?: hovered ?: rec else rec
     LaunchedEffect(shown) { env.setBackdrop(shown?.backdropImage) }
     LaunchedEffect(loaded) { if (loaded) { delay(120); mem.restore("rec/info") } }
     if (!loaded) { Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }; return }
+    val heroAlpha by androidx.compose.animation.core.animateFloatAsState(if (inRows) 1f else 0f, tween(250), label = "hero")
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    PinnedRows(listState) { LazyColumn(state = listState, contentPadding = PaddingValues(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Erste Seite: Empfehlung und die erste Reihe darunter als ein Block, der genau den Platz füllt –
-        // nichts abgeschnitten, von der nächsten Reihe ist nichts zu sehen. Weitere Reihen rasten wie gewohnt ein.
-        val rows = listOf(Triple("prog", tr("Fortsetzen"), prog.orEmpty()) to true, Triple("recent", tr("Zuletzt hinzugefügt"), recent.orEmpty()) to false)
-            .filter { it.first.third.isNotEmpty() }
-        val firstRow = if (rec != null) rows.firstOrNull() else null
-        if (rec != null) item(key = "top") {
-            Column(Modifier.fillParentMaxHeight().pinRow(0), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                RecommendationCard(shown ?: rec!!, mem, isRecommendation = shown == null || shown == rec)
-                firstRow?.let { (r, landscape) ->
-                    ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true) { env.openItem(it) }
+    val rowFocus = Modifier.onFocusChanged { if (it.hasFocus) inRows = true }
+    Box(Modifier.fillMaxSize()) {
+        HeroArt(if (inRows) shown else null, Modifier.graphicsLayer { alpha = heroAlpha })
+        if (inRows) shown?.let { HeroInfo(it, Modifier.graphicsLayer { alpha = heroAlpha }) }
+        PinnedRows(listState) { LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            val rows = listOf(Triple("prog", tr("Fortsetzen"), prog.orEmpty()) to true, Triple("recent", tr("Zuletzt hinzugefügt"), recent.orEmpty()) to false)
+                .filter { it.first.third.isNotEmpty() }
+            val firstRow = if (rec != null) rows.firstOrNull() else null
+            // Erste Seite: Empfehlungs-Kachel unter dem Kopf, die erste Reihe ganz unten
+            if (rec != null) item(key = "top") {
+                Column(Modifier.fillParentMaxHeight().pinRow(0).padding(top = topInset + 14.dp)) {
+                    Box(Modifier.graphicsLayer { alpha = 1f - heroAlpha }.onFocusChanged { if (it.hasFocus) inRows = false }) {
+                        RecommendationCard(rec!!, mem)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    firstRow?.let { (r, landscape) ->
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, modifier = rowFocus) { env.openItem(it) }
+                    }
                 }
             }
-        }
-        rows.filter { it != firstRow }.forEachIndexed { i, (r, landscape) ->
-            val index = (if (rec != null) 1 else 0) + i
-            item(key = r.first) {
-                ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it },
-                    modifier = Modifier.fillParentMaxHeight().pinRow(index)) { env.openItem(it) }
+            // Weitere Reihen: jede eine eigene Seite, die Reihe ganz unten
+            rows.filter { it != firstRow }.forEachIndexed { i, (r, landscape) ->
+                val index = (if (rec != null) 1 else 0) + i
+                item(key = r.first) {
+                    Column(Modifier.fillParentMaxHeight().pinRow(index).then(rowFocus)) {
+                        Spacer(Modifier.weight(1f))
+                        ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true) { env.openItem(it) }
+                    }
+                }
             }
-        }
-    } }
+        } }
+    }
 }
 
 /** Große Empfehlungs-Kachel oben auf der Mediathek-Seite. */
 @Composable
-private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory, isRecommendation: Boolean = true) {
+private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory) {
     val env = LocalMedia.current
     val shape = RoundedCornerShape(20.dp)
     // Das ganze Fenster ist eine Kachel: OK öffnet den gezeigten Film bzw. die Serie. Gleiche Karte wie die
@@ -777,7 +831,7 @@ private fun RecommendationCard(item: PlexMediaItem, mem: FocusMemory, isRecommen
                 }
             }
             Column(Modifier.padding(start = 24.dp, top = 16.dp, bottom = 14.dp).fillMaxWidth(0.66f).fillMaxHeight()) {
-                Kicker(if (isRecommendation) tr("Empfehlung") else if (item.isShow) heroKicker(item) else if (item.isEpisode) (item.grandparentTitle ?: tr("Serie")) else tr("Film"))
+                Kicker(tr("Empfehlung"))
                 Spacer(Modifier.height(4.dp))
                 Text(item.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
