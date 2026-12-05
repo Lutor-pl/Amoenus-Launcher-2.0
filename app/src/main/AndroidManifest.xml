@@ -96,6 +96,7 @@
         <!-- Übernimmt die Home-Taste auf Boxen ohne Launcher-Auswahl (z. B. Xiaomi Mi Box) -->
         <service
             android:name=".HomeButtonService"
+            android:process=":home"
             android:exported="true"
             android:label="@string/home_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

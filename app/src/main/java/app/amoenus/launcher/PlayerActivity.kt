@@ -103,7 +103,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MediaProcess.enter()
+        MediaProcess.enter(); MediaProcess.players++
         Profiles.init(this)
         I18n.init(this)
         plex = PlexEngine(this)
@@ -146,7 +146,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         session.value?.finish(this)
         super.onDestroy()
-        MediaProcess.leave()
+        MediaProcess.players = (MediaProcess.players - 1).coerceAtLeast(0); MediaProcess.leave()
     }
 
     // ------------------------------------------------------------------------------------------

@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
  */
 class MediaActivity : ComponentActivity() {
     companion object {
+        /** So lange bleiben die Mediatheken im Hintergrund erhalten (3 Minuten). */
+        private const val IDLE_CLOSE_MS = 3 * 60_000L
         private const val EXTRA_DETAIL = "detail_key"
         private const val EXTRA_TYPE = "detail_type"
         private const val EXTRA_EPISODE = "detail_episode"
@@ -86,7 +88,27 @@ class MediaActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        handler.removeCallbacks(closeIfIdle)
         MediaProcess.leave()
+    }
+
+    // Länger im Hintergrund (z. B. YouTube läuft): Mediatheken schließen, damit der Prozess endet und sein
+    // Speicher anderen Apps zur Verfügung steht. Nicht, solange der Player darüber läuft.
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val closeIfIdle = object : Runnable {
+        override fun run() {
+            if (MediaProcess.players > 0) handler.postDelayed(this, 60_000) else finish()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        handler.removeCallbacks(closeIfIdle)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) handler.postDelayed(closeIfIdle, IDLE_CLOSE_MS)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -142,6 +164,8 @@ private const val PLEX_APP = "com.plexapp.android"
  */
 object MediaProcess {
     private var open = 0
+    /** Läuft gerade der Player? Solange er offen ist, bleiben die Mediatheken darunter bestehen. */
+    var players = 0
     private val pending = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
