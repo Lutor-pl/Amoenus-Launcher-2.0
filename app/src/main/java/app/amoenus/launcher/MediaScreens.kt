@@ -532,7 +532,7 @@ private fun HoverPreview(item: PlexMediaItem?, modifier: Modifier = Modifier) {
 
 /** Hochformat-Poster mit Titel; Haken bei gesehen, Zahl der ungesehenen Folgen bei Serien. */
 @Composable
-private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modifier, bare: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modifier, bare: Boolean = true, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     val env = LocalMedia.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -543,7 +543,7 @@ private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modi
             WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
             item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
         }
-        // Ohne Titel, wo er ohnehin groß darüber steht (Reihen, Detailseite)
+        // Titel nur im Mediathek-Raster (bare = false), sonst überall nackte Kacheln
         if (!bare) Text(item.title, color = if (focused) Color.White else MediaUi.Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp, start = 2.dp))
     }
@@ -563,7 +563,7 @@ private fun WatchBadge(item: PlexMediaItem, modifier: Modifier) {
 
 /** Querformat-Kachel (Weiterschauen, Folgen) mit Fortschritt. */
 @Composable
-private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String?, sub: String?, modifier: Modifier = Modifier, bare: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String?, sub: String?, modifier: Modifier = Modifier, bare: Boolean = true, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     val env = LocalMedia.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -639,7 +639,7 @@ private fun Modifier.pinRow(index: Int): Modifier {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory, rowKey: String, landscape: Boolean, onFocusItem: (PlexMediaItem) -> Unit,
-                    modifier: Modifier = Modifier, compact: Boolean = false, bare: Boolean = false, onClick: (PlexMediaItem) -> Unit) {
+                    modifier: Modifier = Modifier, compact: Boolean = false, bare: Boolean = true, onClick: (PlexMediaItem) -> Unit) {
     if (items.isEmpty()) return
     Column(modifier) {
         RowTitle(title)
@@ -892,7 +892,7 @@ private fun LibraryTab(section: PlexSection, genre: PlexGenre?, onClearGenre: ()
         ) {
             itemsIndexed(items, key = { _, it -> it.ratingKey ?: it.key }) { i, it ->
                 if (i >= items.size - 14) LaunchedEffect(items.size) { scope.launch { loadMore() } }
-                PosterCard(it, Dp.Unspecified, Modifier.fillMaxWidth().remembered(mem, "p/${it.ratingKey}"),
+                PosterCard(it, Dp.Unspecified, Modifier.fillMaxWidth().remembered(mem, "p/${it.ratingKey}"), bare = false,
                     onFocus = { env.setBackdrop(it.backdropImage) }) { env.openItem(it) }
             }
         }
