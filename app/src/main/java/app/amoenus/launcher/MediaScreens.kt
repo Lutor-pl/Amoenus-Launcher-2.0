@@ -1136,7 +1136,7 @@ private fun WatchlistPage() {
         }
         val d = data
         when {
-            failed -> Text(tr("Die Watchlist konnte nicht geladen werden."), color = MediaUi.Soft, fontSize = 15.sp, modifier = Modifier.padding(start = 36.dp))
+            failed -> EmptyNote(tr("Die Watchlist konnte nicht geladen werden.") + (env.source.watchlistError()?.let { " ($it)" } ?: ""))
             d == null -> Box(Modifier.fillMaxSize()) { MediaSpinner(Modifier.align(Alignment.Center)) }
             d.first.isEmpty() -> EmptyNote(tr("Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen."))
             else -> LazyVerticalGrid(

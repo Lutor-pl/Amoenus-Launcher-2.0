@@ -139,6 +139,8 @@ interface MediaSource {
     suspend fun serverSessions(): List<ServerSession>? = null
     /** Geschwindigkeit vom Server zu diesem Gerät messen (Mbit/s), null = nicht möglich. */
     suspend fun measureSpeed(): Float? = null
+    /** Letzter Fehler beim Laden der Watchlist (Diagnose), null = keiner bekannt. */
+    fun watchlistError(): String? = null
     /** „Internet-Upload-Geschwindigkeit“ aus den Einstellungen des Plex-Servers (Mbit/s), null = nicht gesetzt. */
     suspend fun serverUploadMbit(): Int? = null
 }
@@ -268,6 +270,8 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
         val m = container("/library/metadata/$ratingKey")?.optJSONArray("Metadata")?.optJSONObject(0) ?: return@io null
         parseMedia(m)
     }
+
+    override fun watchlistError(): String? = engine.lastDiscoverError
 
     override suspend fun watchlist(): Pair<List<PlexMediaItem>, Int>? = io {
         val c = engine.discover("/library/sections/watchlist/all?X-Plex-Container-Start=0&X-Plex-Container-Size=300")?.optJSONObject("MediaContainer")

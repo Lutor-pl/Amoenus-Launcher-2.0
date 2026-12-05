@@ -762,10 +762,27 @@ class PlexEngine(private val context: Context) {
     private fun accountChanged(c: Context) { runCatching { java.io.File(c.filesDir, "plex_account_changed").writeText("1") } }
 
     /** Anfrage an Plex Discover (Watchlist im Plex-Konto) mit dem Konto-Token. */
+    /** Letzter Fehler beim Plex-Watchlist-Dienst (Diagnose), null = alles gut. */
+    @Volatile var lastDiscoverError: String? = null
+
     internal fun discover(path: String, method: String = "GET"): JSONObject? {
         val t = token ?: return null
         val c = open("https://discover.provider.plex.tv$path", t, 12_000).apply { requestMethod = method }
-        if (method == "GET") return JSONObject(read(c))
+        if (method == "GET") {
+            // Diagnose: Fehlercode und Antwort von Plex festhalten (Protokoll und Meldung in der App)
+            val code = runCatching { c.responseCode }.getOrElse { e -> lastDiscoverError = e.javaClass.simpleName; android.util.Log.w("AmoenusPlex", "discover GET $path → ${e.javaClass.simpleName}: ${e.message}"); c.disconnect(); throw e }
+            if (code !in 200..299) {
+                val body = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty().take(300)
+                lastDiscoverError = "HTTP $code"
+                android.util.Log.w("AmoenusPlex", "discover GET $path → HTTP $code: $body")
+                c.disconnect(); throw java.io.IOException("HTTP $code")
+            }
+            val text = read(c)
+            return runCatching { JSONObject(text) }.getOrElse { e ->
+                lastDiscoverError = "Antwort unlesbar"
+                android.util.Log.w("AmoenusPlex", "discover GET $path → keine JSON-Antwort: ${text.take(300)}"); throw e
+            }.also { lastDiscoverError = null }
+        }
         // PUT ohne Inhalt: Länge 0 mitschicken und die Antwort wirklich prüfen (vorher galt jeder Fehler als Erfolg)
         return try {
             c.doOutput = true; c.setFixedLengthStreamingMode(0); c.outputStream.close()
