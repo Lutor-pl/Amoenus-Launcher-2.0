@@ -3,6 +3,9 @@
 
 package app.amoenus.launcher
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.focus.onFocusChanged
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -74,45 +77,18 @@ private fun SetRow(
     radio: Boolean? = null,
     chevron: Boolean = false,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val fg = if (focused) MediaUi.FocusText else Color.White
+    // Gleiche Zeile wie in den Fenstern des Launchers (Mattglas, Symbol im Kästchen, ausgewählt fast weiß)
     // Im Seitenfenster: gewählte Zeile merken und nach „Zurück“ wieder auswählen
     val memory = LocalPanelMemory.current; val pageId = LocalPanelPage.current
     val self = remember { FocusRequester() }
-    LaunchedEffect(focused) { if (focused && memory != null && pageId != null) memory[pageId] = title }
     LaunchedEffect(Unit) { if (memory != null && pageId != null && memory[pageId] == title) { delay(160); runCatching { self.requestFocus() } } }
-    Row(
-        modifier.focusRequester(self).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.07f))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        radio?.let {
-            Box(Modifier.size(16.dp).clip(CircleShape).background(Color.Transparent)
-                .then(Modifier), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(16.dp).clip(CircleShape).background(fg.copy(alpha = 0.9f)))
-                Box(Modifier.size(12.dp).clip(CircleShape).background(if (focused) MediaUi.Focus else Color(0xFF2A2F36)))
-                if (it) Box(Modifier.size(7.dp).clip(CircleShape).background(if (focused) MediaUi.FocusText else MediaUi.Orange))
-            }
-            Spacer(Modifier.width(12.dp))
-        }
-        icon?.let { Icon(it, null, tint = fg, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp)) }
-        Column(Modifier.weight(1f)) {
-            Text(title, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.let { Text(it, color = fg.copy(alpha = 0.65f), fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        }
-        value?.let { Text(it, color = fg.copy(alpha = 0.75f), fontSize = 12.5.sp, modifier = Modifier.padding(start = 10.dp)) }
-        toggle?.let { on ->
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.width(34.dp).height(18.dp).clip(RoundedCornerShape(9.dp))
-                .background(if (on) MediaUi.Orange else fg.copy(alpha = 0.3f)), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
-                Box(Modifier.padding(3.dp).size(12.dp).clip(CircleShape).background(Color.White))
-            }
-        }
-        if (chevron) Icon(Icons.Outlined.ChevronRight, null, tint = fg.copy(alpha = 0.7f), modifier = Modifier.padding(start = 6.dp).size(18.dp))
-    }
+    GlassRow(
+        title, onClick,
+        modifier.focusRequester(self).onFocusChanged { if (it.isFocused && memory != null && pageId != null) memory[pageId] = title },
+        leading = radio?.let { r -> { RadioDot(r) } },
+        icon = icon, value = value, subtitle = subtitle, chevron = chevron,
+        trailing = toggle?.let { on -> { Spacer(Modifier.width(8.dp)); GlassSwitch(on) } },
+    )
 }
 
 @Composable
@@ -138,24 +114,20 @@ private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = nu
         // Im Seitenfenster: ohne eigenes Glas, mit Pfeil für „Zurück“
         // ▲ ▼ bleiben im Fenster; nur ▶ führt hinaus
         Column(Modifier.fillMaxSize().trapFocusExceptRight()) {
-            Row(Modifier.focusRequester(header).focusable(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FrostTitle(title, Modifier.focusRequester(header).focusable()) {
+                Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(18.dp))
             }
-            subtitle?.let { Text(it, color = MediaUi.Dim, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, top = 2.dp)) }
-            Spacer(Modifier.height(10.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) { content(first) }
+            subtitle?.let { Text(it, color = Glass.TextDim, fontSize = Glass.RowSub, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp)) { content(first) }
         }
         return
     }
     Box(Modifier.fillMaxSize().padding(start = 30.dp, top = 24.dp, bottom = 24.dp)) {
-        Column(Modifier.width(500.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp))
-            .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(horizontal = 16.dp, vertical = 16.dp)) {
-            Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
-            subtitle?.let { Text(it, color = MediaUi.Dim, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, top = 2.dp)) }
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) { content(first) }
+        Column(Modifier.width(Glass.PanelWidth + 60.dp).fillMaxHeight()
+            .frosted(RoundedCornerShape(24.dp)).trapFocus().padding(horizontal = 12.dp, vertical = 14.dp)) {
+            FrostTitle(title)
+            subtitle?.let { Text(it, color = Glass.TextDim, fontSize = Glass.RowSub, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp)) { content(first) }
         }
     }
 }
@@ -479,7 +451,7 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
     val embedded = LocalEmbeddedPage.current
     Box(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp))) {
         Column(Modifier.fillMaxSize().then(if (embedded) Modifier.trapFocusExceptRight() else Modifier.clip(RoundedCornerShape(20.dp))
-            .smokeGlass(RoundedCornerShape(20.dp), density = 0.72f).trapFocus().padding(18.dp))) {
+            .frosted(RoundedCornerShape(24.dp)).trapFocus().padding(18.dp))) {
             // Schmal wie die anderen Fenster: Kopf, Auslastung und Wiedergaben untereinander, alles scrollt mit
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (embedded) { Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)) }

@@ -553,7 +553,7 @@ class PlayerActivity : ComponentActivity() {
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
                             .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 18.dp)
                     ) {
-                        Column(Modifier.fillMaxWidth().smokeGlass(RoundedCornerShape(20.dp))
+                        Column(Modifier.fillMaxWidth().frosted(RoundedCornerShape(24.dp))
                             .focusProperties { canFocus = menu == Menu.None && suggestQuality == null }.focusGroup()
                             .padding(horizontal = 18.dp, vertical = 10.dp)) {
                             ProgressLine(seekTarget ?: position, duration, seekTarget != null, intro, credits, onSeek = { seekBy(it) })
@@ -795,7 +795,9 @@ class PlayerActivity : ComponentActivity() {
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 LaunchedEffect(focused) { if (focused) onActivity() }
-                DockTile({ onPick(ch) }, interaction, Modifier.width(104.dp).aspectRatio(2f).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier)) {
+                DockTile({ onPick(ch) }, interaction, Modifier.width(104.dp).aspectRatio(2f).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier),
+                    // Leuchten weiter im Hintergrund: breiter und weicher als in der Favoritenleiste
+                    glow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.45f), 30.dp)) {
                     PlexImage(images, ch.thumb, 240, 120, Modifier.fillMaxSize())
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
@@ -862,7 +864,7 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun BandwidthPanel(history: List<Float>, now: Long?, stream: Long?, buffer: Float?, local: Boolean, transcoded: Boolean, modifier: Modifier) {
         Column(modifier.width(300.dp).clip(RoundedCornerShape(16.dp))
-            .smokeGlass(RoundedCornerShape(16.dp), density = 0.72f).padding(14.dp)) {
+            .frosted(RoundedCornerShape(18.dp)).padding(14.dp)) {
             Text(tr("Datenfluss vom Server"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Sparkline(history, MediaUi.Orange, stream?.let { it / 1_000_000f }, Modifier.fillMaxWidth().height(48.dp))
@@ -884,10 +886,11 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun MenuPanel(content: @Composable ColumnScope.() -> Unit) {
+        // Gleiches Mattglas-Fenster wie in den Einstellungen des Launchers
         Column(
-            Modifier.padding(28.dp).fillMaxHeight().width(360.dp)
-                .clip(RoundedCornerShape(22.dp)).smokeGlass(RoundedCornerShape(22.dp), density = 0.8f)
-                .trapFocus().padding(vertical = 24.dp, horizontal = 16.dp),
+            Modifier.padding(28.dp).fillMaxHeight().width(Glass.PanelWidth + 40.dp)
+                .frosted(RoundedCornerShape(24.dp))
+                .trapFocus().padding(vertical = 14.dp, horizontal = 12.dp),
             content = content,
         )
     }
@@ -898,10 +901,10 @@ class PlayerActivity : ComponentActivity() {
         val first = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
         MenuPanel {
-            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, bottom = 12.dp))
+            FrostTitle(title)
             if (entries.isEmpty()) Text(tr("Keine Spuren vorhanden"), color = MediaUi.Dim, fontSize = 15.sp, modifier = Modifier.padding(12.dp).focusRequester(first).focusable())
             val start = entries.indexOfFirst { it.second }.coerceAtLeast(0)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 6.dp, horizontal = 2.dp)) {
                 itemsIndexed(entries) { i, (label, selected) ->
                     MenuRow(label, selected, if (i == start) Modifier.focusRequester(first) else Modifier) { onPick(i) }
                 }
@@ -911,21 +914,8 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun MenuRow(label: String, selected: Boolean, modifier: Modifier = Modifier, trailing: String? = null, onClick: () -> Unit) {
-        val interaction = remember { MutableInteractionSource() }
-        val focused by interaction.collectIsFocusedAsState()
-        Row(
-            modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .background(if (focused) MediaUi.Focus else Color.Transparent)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.width(30.dp)) {
-                if (selected) Icon(Icons.Outlined.Check, null, tint = if (focused) MediaUi.FocusText else MediaUi.Orange, modifier = Modifier.size(20.dp))
-            }
-            Text(label, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            trailing?.let { Text(it, color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 14.sp) }
-        }
+        // Gleiche Zeile wie im Launcher: Auswahlpunkt, Text, rechts der Wert
+        GlassRow(label, onClick, modifier, leading = { RadioDot(selected) }, value = trailing)
     }
 
     /** Bildformat: Original, Füllen, Strecken, Zoom (◀ ▶ stufenlos). Gilt für den ganzen Film bzw. die Serie. */
@@ -934,8 +924,8 @@ class PlayerActivity : ComponentActivity() {
         val first = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
         MenuPanel {
-            Text(tr("Bildformat"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
-            Text(tr("Gilt für diesen Film bzw. die ganze Serie"), color = MediaUi.Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 12.dp))
+            FrostTitle(tr("Bildformat"))
+            Text(tr("Gilt für diesen Film bzw. die ganze Serie"), color = Glass.TextDim, fontSize = Glass.RowSub, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
             listOf(
                 VideoFit.Original to tr("Original – mit Balken"),
                 VideoFit.Fill to tr("Füllen – ohne Balken, Rand abgeschnitten"),
@@ -958,9 +948,11 @@ class PlayerActivity : ComponentActivity() {
         val focused by interaction.collectIsFocusedAsState()
         val active = s.fit == mode || (mode == VideoFit.ZoomH && s.fit == VideoFit.ZoomV && s.zoomX > 1.001f) ||
             (mode == VideoFit.ZoomV && s.fit == VideoFit.ZoomH && s.zoomY > 1.001f)
+        val zshape = RoundedCornerShape(17.dp)
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .background(if (focused) MediaUi.Focus else Color.Transparent)
+            Modifier.padding(top = 7.dp).fillMaxWidth().glassFocus(focused, zshape)
+                .background(if (focused) Color.Transparent else Color.White.copy(alpha = 0.11f), zshape)
+                .border(1.dp, Color.White.copy(alpha = if (focused) 0f else 0.16f), zshape)
                 .then(if (active) Modifier.focusRequester(first) else Modifier)
                 .onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -984,20 +976,21 @@ class PlayerActivity : ComponentActivity() {
                     }
                     onClose()
                 }
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(30.dp)) {
-                if (active) Icon(Icons.Outlined.Check, null, tint = if (focused) MediaUi.FocusText else MediaUi.Orange, modifier = Modifier.size(20.dp))
+            androidx.compose.runtime.CompositionLocalProvider(androidx.tv.material3.LocalContentColor provides (if (focused) MediaUi.FocusText else Color.White)) {
+                Box(Modifier.size(Glass.IconBox), contentAlignment = Alignment.Center) { RadioDot(active) }
             }
-            Text(label, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text(label, color = if (focused) MediaUi.FocusText else Color.White, fontSize = Glass.RowTitle, fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 10.dp).weight(1f))
             val axesOn = s.fit == VideoFit.ZoomH || s.fit == VideoFit.ZoomV
             val shown = when (mode) {
                 VideoFit.ZoomH -> if (axesOn) s.zoomX else 1f
                 VideoFit.ZoomV -> if (axesOn) s.zoomY else 1f
                 else -> if (active) s.zoom else 1f
             }
-            Text("%d %%".format((shown * 100 + 0.5f).toInt()), color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("%d %%".format((shown * 100 + 0.5f).toInt()), color = (if (focused) MediaUi.FocusText else Color.White).copy(alpha = 0.68f), fontSize = Glass.RowValue)
         }
     }
 
@@ -1021,7 +1014,7 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun NextCard(n: PlexMediaItem, countdown: Int, modifier: Modifier, focus: FocusRequester, onPlay: () -> Unit, onDismiss: () -> Unit) {
-        Column(modifier.width(400.dp).smokeGlass(RoundedCornerShape(18.dp), density = 0.8f).trapFocus().padding(18.dp)) {
+        Column(modifier.width(400.dp).frosted(RoundedCornerShape(24.dp)).trapFocus().padding(18.dp)) {
             Kicker(tr("Nächste Folge in %d s").format(countdown))
             Spacer(Modifier.height(6.dp))
             Text(n.episodeLine ?: n.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1037,7 +1030,7 @@ class PlayerActivity : ComponentActivity() {
     private fun SuggestCard(kbps: Int, modifier: Modifier, onAccept: () -> Unit, onDecline: () -> Unit) {
         val f = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
-        Column(modifier.width(560.dp).smokeGlass(RoundedCornerShape(18.dp), density = 0.8f).trapFocus().padding(20.dp)) {
+        Column(modifier.width(560.dp).frosted(RoundedCornerShape(24.dp)).trapFocus().padding(20.dp)) {
             Text(tr("Die Wiedergabe stockt."), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Text(tr("Auf %s umwandeln lassen? Das Bild wird etwas schlechter, läuft aber flüssig.").format(PlayerSettings.qualityName(kbps)),
                 color = MediaUi.Soft, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
@@ -1053,7 +1046,7 @@ class PlayerActivity : ComponentActivity() {
         val f = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(50); runCatching { f.requestFocus() } }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-            Column(Modifier.width(560.dp).smokeGlass(RoundedCornerShape(18.dp), density = 0.8f).trapFocus().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(560.dp).frosted(RoundedCornerShape(24.dp)).trapFocus().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(text, color = Color.White, fontSize = 18.sp)
                 Spacer(Modifier.height(20.dp))
                 GlassChip(tr("Zurück"), onClose, modifier = Modifier.focusRequester(f))

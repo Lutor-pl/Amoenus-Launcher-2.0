@@ -15,6 +15,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
@@ -95,6 +98,49 @@ fun Modifier.smokeGlass(shape: Shape = MediaUi.Panel, density: Float = 0.56f): M
         drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.10f), 0.4f to Color.White.copy(alpha = 0.03f)))
     }
     .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.10f))), shape)
+
+/**
+ * Mattglas wie die Fenster des Launchers: weichgezeichnetes Bild dahinter, heller Schleier, Glanz von oben, helle
+ * Glaskante. Ohne Aufnahme (z. B. über laufendem Video) durchscheinendes Graphit mit demselben Schleier und Rand.
+ */
+fun Modifier.frosted(shape: Shape): Modifier = composed {
+    if (Backdrop.image != null) glass(shape)
+    else this.clip(shape)
+        .drawBehind {
+            drawRect(Glass.Graphite.copy(alpha = 0.62f))
+            drawRect(Color.White.copy(alpha = 0.12f))
+            drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.16f), 0.40f to Color.Transparent))
+        }
+        .border(1.5.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.14f))), shape)
+}
+
+/** Ausgewählt wie die Zeilen im Launcher: fast weiß, helle Kante, leicht größer mit weichem Leuchten. */
+fun Modifier.glassFocus(focused: Boolean, shape: Shape): Modifier = composed {
+    val t by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, androidx.compose.animation.core.tween(150), label = "gf")
+    this.graphicsLayer { val sc = 1f + 0.02f * t; scaleX = sc; scaleY = sc }
+        .drawBehind {
+            if (t > 0f) drawRoundRect(Color.White.copy(alpha = 0.18f * t), topLeft = androidx.compose.ui.geometry.Offset(-6.dp.toPx(), -6.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(size.width + 12.dp.toPx(), size.height + 12.dp.toPx()),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(22.dp.toPx()))
+        }
+        .clip(shape)
+        .background(Color(0xFFF2F3F5).copy(alpha = 0.95f * t))
+        .border(1.dp, Color.White.copy(alpha = t), shape)
+}
+
+/** Fenstertitel wie im Launcher: fett, mit Schatten, darunter eine Trennlinie. */
+@Composable
+fun FrostTitle(title: String, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            leading?.invoke()
+            Text(title, fontSize = Glass.TitleSize, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp),
+                style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.6f), androidx.compose.ui.geometry.Offset(0f, 2f), 10f)))
+        }
+        GlassDivider(Modifier.padding(top = 4.dp, bottom = 4.dp))
+    }
+}
 
 /** Glasknopf: ausgewählt fast weiß mit dunkler Schrift (wie „Aktualisieren“ und die Fenster-Zeilen). */
 @Composable

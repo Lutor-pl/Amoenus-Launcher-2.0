@@ -270,10 +270,13 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
         add(Triple(MediaRoute.History as MediaRoute, tr("Verlauf"), MediaGlyph.History))
         sections.forEach { add(Triple(MediaRoute.Section(it) as MediaRoute, it.title, if (it.isShows) MediaGlyph.Shows else MediaGlyph.Movies)) }
     }
+    // Mattglas braucht ein weichgezeichnetes Bild der Seite: aufnehmen, wenn das Menü zu ist und die Seite steht
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    LaunchedEffect(open, currentKey) { if (!open && activity != null) { delay(900); Backdrop.capture(activity) } }
     Box(Modifier.fillMaxHeight().width(width)) {
-        // Aufgeklappt: schwebendes Rauchglas-Fenster mit Abstand zum Rand
+        // Aufgeklappt: schwebendes Mattglas-Fenster wie im Launcher, mit Abstand zum Rand
         if (open) Box(Modifier.padding(start = 14.dp, top = 18.dp, bottom = 18.dp).fillMaxHeight().width(width - 14.dp)
-            .smokeGlass(RoundedCornerShape(20.dp), density = 0.9f))
+            .frosted(RoundedCornerShape(24.dp)))
         if (open && page != null) Box(
             Modifier.fillMaxHeight().width(width).padding(start = 26.dp, end = 12.dp, top = 30.dp, bottom = 30.dp)
                 .onFocusChanged { if (it.hasFocus) onOpenChange(true) }
@@ -323,8 +326,7 @@ private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Bo
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Row(
-        modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(46.dp)).height(46.dp).clip(RoundedCornerShape(14.dp))
-            .background(if (focused) MediaUi.Focus else Color.Transparent)
+        modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(46.dp)).height(46.dp).glassFocus(focused, RoundedCornerShape(if (expanded) 17.dp else 23.dp))
             .focusProperties { canFocus = focused || canEnter() }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 8.dp),
@@ -334,7 +336,7 @@ private fun ProfileTile(expanded: Boolean, selected: Boolean, canEnter: () -> Bo
         if (expanded) {
             Spacer(Modifier.width(10.dp))
             Text(account?.title ?: tr("Profil"), color = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White,
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                fontSize = Glass.TitleSize, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -345,18 +347,19 @@ private fun MenuItem(label: String, glyph: MediaGlyph, expanded: Boolean, select
     val focused by interaction.collectIsFocusedAsState()
     val fg = if (focused) MediaUi.FocusText else if (selected) MediaUi.Orange else Color.White
     Row(
-        modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(44.dp)).height(40.dp).clip(RoundedCornerShape(11.dp))
-            .background(if (focused) MediaUi.Focus else Color.Transparent)
+        modifier.then(if (expanded) Modifier.fillMaxWidth() else Modifier.width(44.dp)).height(40.dp).glassFocus(focused, RoundedCornerShape(if (expanded) 17.dp else 12.dp))
             // Fokus kommt nur mit ◀ hinein – nicht, wenn beim Seitenwechsel die gewählte Kachel verschwindet
             .focusProperties { canFocus = focused || canEnter() }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = if (expanded) 12.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MediaIcon(glyph, if (focused) MediaUi.FocusText else Color.White, Modifier.size(22.dp))
+        if (expanded) Box(Modifier.size(Glass.IconBox).clip(RoundedCornerShape(8.dp)).background((if (focused) MediaUi.FocusText else Color.White).copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center) { MediaIcon(glyph, if (focused) MediaUi.FocusText else Color.White, Modifier.size(17.dp)) }
+        else MediaIcon(glyph, if (focused) MediaUi.FocusText else Color.White, Modifier.size(22.dp))
         if (expanded) {
-            Spacer(Modifier.width(13.dp))
-            Text(label, color = fg, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(10.dp))
+            Text(label, color = fg, fontSize = Glass.RowTitle, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -467,7 +470,9 @@ private fun RowTitle(text: String) {
  * gleichen Glühen (Amoenus-Glasfarbe, 18 dp), ohne Rand.
  */
 @Composable
-internal fun DockTile(onClick: () -> Unit, interaction: MutableInteractionSource, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+internal fun DockTile(onClick: () -> Unit, interaction: MutableInteractionSource, modifier: Modifier,
+                      glow: androidx.tv.material3.Glow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp),
+                      content: @Composable BoxScope.() -> Unit) {
     androidx.tv.material3.Card(
         onClick = onClick,
         modifier = modifier,
@@ -476,7 +481,7 @@ internal fun DockTile(onClick: () -> Unit, interaction: MutableInteractionSource
         colors = androidx.tv.material3.CardDefaults.colors(containerColor = Color.White.copy(alpha = 0.07f)),
         scale = androidx.tv.material3.CardDefaults.scale(focusedScale = 1.1f),
         border = androidx.tv.material3.CardDefaults.border(focusedBorder = androidx.tv.material3.Border.None),
-        glow = androidx.tv.material3.CardDefaults.glow(focusedGlow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp)),
+        glow = androidx.tv.material3.CardDefaults.glow(focusedGlow = glow),
     ) { Box(Modifier.fillMaxSize(), content = content) }
 }
 
@@ -511,7 +516,7 @@ private fun HoverPreview(item: PlexMediaItem?, modifier: Modifier = Modifier, he
     LaunchedEffect(item) { item?.let { env.setBackdrop(it.backdropImage) } }
     // height = null: so hoch, wie der Platz es zulässt (Watchlist)
     Box(modifier.padding(horizontal = 36.dp).fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier.fillMaxHeight())
-        .smokeGlass(RoundedCornerShape(20.dp))) {
+        .frosted(RoundedCornerShape(20.dp))) {
         if (item == null) return@Box
         Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f).featherSides(left = 0.4f)) {
             AnimatedContent(item.backdropImage, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "hp") { p ->
@@ -1231,7 +1236,7 @@ private fun DialogFrame(width: Dp, onClose: () -> Unit, content: @Composable Col
             .onPreviewKeyEvent { e -> if (e.key == Key.Back) { if (e.type == KeyEventType.KeyUp) onClose(); true } else false },
         contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.width(width).clip(RoundedCornerShape(22.dp)).smokeGlass(RoundedCornerShape(22.dp), density = 0.86f)
+        Column(Modifier.width(width).frosted(RoundedCornerShape(24.dp))
             .trapFocus().padding(22.dp), content = content)
     }
 }
