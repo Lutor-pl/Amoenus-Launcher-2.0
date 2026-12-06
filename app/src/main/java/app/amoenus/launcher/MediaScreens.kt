@@ -1221,43 +1221,35 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
 }
 
 /**
- * Staffeln oben auf der Serienseite: dunkle, durchscheinende Leiste über die ganze Breite. Die gewählte Staffel
- * bleibt beim Weiterschalten links stehen und die Leiste rollt nach; erst am Ende wandert die Auswahl nach rechts.
+ * Staffeln oben auf der Serienseite – im Design der Knöpfe der Detailseite. Sichtbar sind immer genau fünf Staffeln;
+ * mit ▶ über die fünfte hinaus rollt die Leiste um eine Staffel weiter (keine angeschnittenen Knöpfe).
  * Die Folgen darunter wechseln, sobald eine Staffel kurz gewählt bleibt (oder sofort mit OK).
  */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SeasonBar(seasons: List<PlexMediaItem>, selected: PlexMediaItem?, mem: FocusMemory, onPick: (PlexMediaItem) -> Unit) {
-    val startSpec = remember {
-        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
-            // gewählte Staffel an den Anfang der Leiste holen (am Ende geht es nicht weiter – dann wandert die Auswahl)
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset
-        }
-    }
+    val chipW = 112.dp; val gap = 8.dp; val visible = 5
     var hovered by remember { mutableStateOf<PlexMediaItem?>(null) }
     LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; delay(400); if (h.ratingKey != selected?.ratingKey) onPick(h) }
-    Box(Modifier.padding(start = 36.dp, end = 36.dp, top = 16.dp).fillMaxWidth().height(46.dp)
-        .clip(RoundedCornerShape(23.dp)).background(Color.Black.copy(alpha = 0.38f))
-        // Hinein (▲) immer auf die gewählte Staffel
-        .focusProperties { @Suppress("DEPRECATION") enter = { selected?.let { mem.req("s/${it.ratingKey}") } ?: FocusRequester.Default } }
-        .focusGroup()) {
-        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides startSpec) {
-            LazyRow(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                items(seasons, key = { it.ratingKey ?: it.key }) { s ->
-                    val interaction = remember { MutableInteractionSource() }
-                    val focused by interaction.collectIsFocusedAsState()
-                    LaunchedEffect(focused) { if (focused) hovered = s }
-                    val isSel = s.ratingKey == selected?.ratingKey
-                    Text(s.title, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 14.sp,
-                        fontWeight = if (isSel || focused) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
-                        modifier = Modifier.remembered(mem, "s/${s.ratingKey}").height(34.dp)
-                            .glassFocus(focused, RoundedCornerShape(17.dp))
-                            .background(if (isSel && !focused) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(17.dp))
-                            .clickable(interactionSource = interaction, indication = null) { onPick(s) }
-                            .wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 16.dp))
-                }
-            }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Beim Öffnen die gewählte Staffel ins Bild holen
+    LaunchedEffect(selected?.ratingKey) {
+        val i = seasons.indexOfFirst { it.ratingKey == selected?.ratingKey }
+        if (i >= 0 && (i < state.firstVisibleItemIndex || i >= state.firstVisibleItemIndex + visible)) state.scrollToItem((i - visible + 1).coerceAtLeast(0))
+    }
+    LazyRow(
+        state = state,
+        modifier = Modifier.padding(start = 36.dp, top = 18.dp).width(chipW * visible + gap * (visible - 1))
+            // Hinein (▲) immer auf die gewählte Staffel
+            .focusProperties { @Suppress("DEPRECATION") enter = { selected?.let { mem.req("s/${it.ratingKey}") } ?: FocusRequester.Default } }
+            .focusGroup(),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        items(seasons, key = { it.ratingKey ?: it.key }) { s ->
+            GlassChip(s.title, { onPick(s) }, selected = s.ratingKey == selected?.ratingKey,
+                modifier = Modifier.width(chipW).remembered(mem, "s/${s.ratingKey}").onFocusChanged { if (it.isFocused) hovered = s }
+                    // nach der letzten Staffel geht es nicht weiter nach rechts
+                    .then(if (s == seasons.last()) Modifier.focusProperties { right = FocusRequester.Cancel } else Modifier))
         }
     }
 }
