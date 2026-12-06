@@ -1125,8 +1125,11 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
             }
         }
         Column(Modifier.fillMaxSize()) {
+            // Serien: Staffeln ganz oben in einer Leiste (wie in der Plex-App)
+            val seasonBar = isShowPage && seasons.size > 1
+            if (seasonBar) SeasonBar(seasons, season, mem) { pickSeason(it) }
             // Text oben links
-            Column(Modifier.padding(start = 36.dp, top = 28.dp).fillMaxWidth(0.54f)) {
+            Column(Modifier.padding(start = 36.dp, top = if (seasonBar) 14.dp else 28.dp).fillMaxWidth(0.54f)) {
                 Kicker(if (isShowPage && current.isEpisode) listOfNotNull(main.title, current.parentIndex?.let { tr("Staffel %d").format(it) }, current.index?.let { tr("Folge %d").format(it) }).joinToString(" · ")
                     else if (main.isShow) heroKicker(main) else tr("Film"))
                 Spacer(Modifier.height(6.dp))
@@ -1185,14 +1188,8 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                 }
             }
             Spacer(Modifier.height(14.dp))
-            // Unten: Staffeln + Folgen bzw. ähnliche Filme
+            // Unten: Folgen bzw. ähnliche Filme
             if (isShowPage) {
-                if (seasons.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 36.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                    items(seasons, key = { it.ratingKey ?: it.key }) { s ->
-                        GlassChip(s.title, { pickSeason(s) }, selected = s.ratingKey == season?.ratingKey, height = 30.dp, fontSize = 12f,
-                            modifier = Modifier.remembered(mem, "s/${s.ratingKey}"))
-                    }
-                }
                 val eps = episodes
                 if (eps == null) Box(Modifier.fillMaxWidth().height(170.dp)) { MediaSpinner(Modifier.align(Alignment.Center)) }
                 else LazyRow(state = epState, contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 6.dp, bottom = 26.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1220,6 +1217,48 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
             // gesehen/ungesehen kann sich geändert haben: Anzeige auf der Seite nachziehen
             scope.launch { current.ratingKey?.let { k -> env.source.item(k)?.let { f -> watchedOverride = watchedOverride + (k to f.watched); if ((f.viewOffset ?: 0) == 0L) progressCleared = progressCleared + k } } }
         }) { MoreExtras(current, main) { moreOpen = false } }
+    }
+}
+
+/**
+ * Staffeln oben auf der Serienseite: dunkle, durchscheinende Leiste über die ganze Breite. Die gewählte Staffel
+ * bleibt beim Weiterschalten links stehen und die Leiste rollt nach; erst am Ende wandert die Auswahl nach rechts.
+ * Die Folgen darunter wechseln, sobald eine Staffel kurz gewählt bleibt (oder sofort mit OK).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun SeasonBar(seasons: List<PlexMediaItem>, selected: PlexMediaItem?, mem: FocusMemory, onPick: (PlexMediaItem) -> Unit) {
+    val startSpec = remember {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            // gewählte Staffel an den Anfang der Leiste holen (am Ende geht es nicht weiter – dann wandert die Auswahl)
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset
+        }
+    }
+    var hovered by remember { mutableStateOf<PlexMediaItem?>(null) }
+    LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; delay(400); if (h.ratingKey != selected?.ratingKey) onPick(h) }
+    Box(Modifier.padding(start = 36.dp, end = 36.dp, top = 16.dp).fillMaxWidth().height(46.dp)
+        .clip(RoundedCornerShape(23.dp)).background(Color.Black.copy(alpha = 0.38f))
+        // Hinein (▲) immer auf die gewählte Staffel
+        .focusProperties { @Suppress("DEPRECATION") enter = { selected?.let { mem.req("s/${it.ratingKey}") } ?: FocusRequester.Default } }
+        .focusGroup()) {
+        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides startSpec) {
+            LazyRow(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                items(seasons, key = { it.ratingKey ?: it.key }) { s ->
+                    val interaction = remember { MutableInteractionSource() }
+                    val focused by interaction.collectIsFocusedAsState()
+                    LaunchedEffect(focused) { if (focused) hovered = s }
+                    val isSel = s.ratingKey == selected?.ratingKey
+                    Text(s.title, color = if (focused) MediaUi.FocusText else Color.White, fontSize = 14.sp,
+                        fontWeight = if (isSel || focused) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+                        modifier = Modifier.remembered(mem, "s/${s.ratingKey}").height(34.dp)
+                            .glassFocus(focused, RoundedCornerShape(17.dp))
+                            .background(if (isSel && !focused) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(17.dp))
+                            .clickable(interactionSource = interaction, indication = null) { onPick(s) }
+                            .wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 16.dp))
+                }
+            }
+        }
     }
 }
 

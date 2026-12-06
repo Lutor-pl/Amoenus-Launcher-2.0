@@ -33,6 +33,7 @@ import java.io.File
 /** Testdaten mit erfundenen Titeln – prüft die Mediatheken-Oberfläche ohne Plex-Server. */
 class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
     var calls = mutableListOf<String>()
+    var seasonCount = 3
     private fun item(k: String, type: String, title: String, extra: (PlexMediaItem) -> PlexMediaItem = { it }) = extra(PlexMediaItem(
         key = "/library/metadata/$k", ratingKey = k, type = type, title = title,
         summary = "Eine erfundene Beschreibung für die Vorschau. Ein Kommissar kehrt in seine Heimatstadt an der Küste zurück, wo ein alter Fall wieder aufbricht. Zwischen Nebel, Fähren und verschwiegenen Nachbarn sucht er nach der Wahrheit – und stößt dabei auf Geheimnisse seiner eigenen Familie, die besser begraben geblieben wären. Ein ruhiger, dichter Krimi über Schuld und Heimat.",
@@ -72,7 +73,7 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
     }
     override suspend fun children(ratingKey: String) = if (ratingKey.startsWith("season")) {
         val s = ratingKey.removePrefix("season").toInt(); (1..8).map { episode(s, it) }
-    } else (1..3).map { n -> item("season$n", "season", "Staffel $n") { it.copy(index = n, leafCount = 8, viewedLeafCount = if (n == 1) 8 else 3) } }
+    } else (1..seasonCount).map { n -> item("season$n", "season", "Staffel $n") { it.copy(index = n, leafCount = 8, viewedLeafCount = if (n == 1) 8 else 3) } }
     override suspend fun onDeck(showKey: String) = episode(2, 4)
     override suspend fun similar(ratingKey: String) = movies.filter { it.ratingKey != ratingKey }
     override suspend fun search(query: String) = listOf(PlexHub("show", "Serien", shows.take(2)), PlexHub("movie", "Filme", movies.take(4)))
@@ -304,6 +305,20 @@ class MediaUiTest {
         shot("69-dateiinfo")
         keys("D", "D", "D", "D", "D", "D")
         shot("69b-dateiinfo-unten")
+    }
+
+    @Test fun seasonBarTop() {
+        val src = FakeSource().apply { seasonCount = 11 }
+        start(MediaRoute.Detail(src.shows[0]), src)
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("U", "U", "U", "U")
+        shot("70-staffeln-oben")
+        keys("R", "R", "R", "R", "R")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("71-staffeln-weiter")
+        keys("R", "R", "R", "R", "R")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("72-staffeln-ende")
     }
 
     @Test fun showsHero() {
