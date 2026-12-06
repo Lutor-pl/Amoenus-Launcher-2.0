@@ -324,6 +324,25 @@ class MediaUiTest {
         shot("72-staffeln-ende")
     }
 
+    @Test fun longPressMarkSeasonNoCrash() {
+        val src = FakeSource()
+        start(MediaRoute.Section(PlexSection("1", "Serien", "show")), src)
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("D", "D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        rule.onRoot().performKeyInput {
+            keyDown(androidx.compose.ui.input.key.Key.DirectionCenter); advanceEventTime(2100); keyUp(androidx.compose.ui.input.key.Key.DirectionCenter)
+        }
+        rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
+        // „Als … markieren“ ist die dritte Zeile (Ansehen, Watchlist, markieren)
+        keys("D", "D", "OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        assertTrue("Markieren soll an Plex gehen: ${src.calls}", src.calls.any { it.startsWith("watched ") })
+        // Danach dürfen Tasten nicht abstürzen
+        keys("U", "U", "U", "D", "D", "D", "R", "L", "U", "D")
+        shot("73-nach-markieren")
+    }
+
     @Test fun showsHero() {
         start(MediaRoute.Section(PlexSection("1", "Serien", "show")), FakeSource())
         rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()

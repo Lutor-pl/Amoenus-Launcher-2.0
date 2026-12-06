@@ -16,6 +16,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.composed
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -161,6 +164,21 @@ fun Modifier.holdOk(onClick: () -> Unit, onLong: (() -> Unit)?, holdMs: Long = 2
         }
         true
     }
+}
+
+/**
+ * Ziel für ▲ ▼ ◀ ▶, das weiß, ob es gerade auf dem Bildschirm hängt. Ein FocusRequester ohne Element (z. B. eine Reihe,
+ * die gerade neu lädt) bringt Compose beim Tastendruck zum Absturz – dann gilt die normale Richtung.
+ */
+class SafeFocus {
+    val req = FocusRequester()
+    var attached by androidx.compose.runtime.mutableStateOf(false)
+    val target: FocusRequester get() = if (attached) req else FocusRequester.Default
+}
+
+fun Modifier.safeFocus(f: SafeFocus): Modifier = composed {
+    androidx.compose.runtime.DisposableEffect(f) { f.attached = true; onDispose { f.attached = false } }
+    this.focusRequester(f.req)
 }
 
 /** Fenstertitel wie im Launcher: fett, mit Schatten, darunter eine Trennlinie. */

@@ -134,7 +134,7 @@ class MediaEnv(
 )
 
 /** OK lang drücken auf einer Kachel: Fenster mit Ansehen, Watchlist, gesehen/ungesehen, Dateiinfo. */
-internal val LocalItemMenu = androidx.compose.runtime.staticCompositionLocalOf<((PlexMediaItem) -> Unit)?> { null }
+internal val LocalItemMenu = androidx.compose.runtime.staticCompositionLocalOf<((PlexMediaItem, FocusRequester?) -> Unit)?> { null }
 
 /** Wurzel der Mediatheken: Hintergrund, Seitenmenü links, aktuelle Seite. */
 @Composable
@@ -187,7 +187,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
     // Zurück auch dann, wenn gerade nichts den Fokus hat (z. B. leere Watchlist) – sonst schlösse Android die Mediatheken
     androidx.activity.compose.BackHandler { goBack() }
 
-    CompositionLocalProvider(LocalMedia provides env, LocalItemMenu provides { it: PlexMediaItem -> itemMenu = it }) {
+    CompositionLocalProvider(LocalMedia provides env, LocalItemMenu provides { it: PlexMediaItem, from: FocusRequester? -> itemMenuReturn[0] = from; itemMenu = it }) {
         Box(
             Modifier.fillMaxSize()
                 .onPreviewKeyEvent { e ->
@@ -235,7 +235,12 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                 onPick = { open(it) },
             )
             // OK lang gedrückt auf einer Kachel: Fenster links wie die Einstellungen
-            itemMenu?.let { m -> ItemMenu(m, onClose = { itemMenu = null }) }
+            itemMenu?.let { m -> ItemMenu(m, onClose = {
+                itemMenu = null
+                // zurück auf die Kachel; ist sie nicht mehr da (Liste lädt neu), in den Inhalt
+                val from = itemMenuReturn[0]; itemMenuReturn[0] = null
+                if (from == null || runCatching { from.requestFocus() }.isFailure) runCatching { contentFocus.requestFocus() }
+            }) }
         }
     }
 }
@@ -485,11 +490,12 @@ private fun RowTitle(text: String) {
 @Composable
 internal fun DockTile(onClick: () -> Unit, interaction: MutableInteractionSource, modifier: Modifier,
                       glow: androidx.tv.material3.Glow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp),
-                      onLong: (() -> Unit)? = null,
+                      onLong: ((FocusRequester) -> Unit)? = null,
                       content: @Composable BoxScope.() -> Unit) {
+    val self = remember { FocusRequester() }
     androidx.tv.material3.Card(
         onClick = onClick,
-        modifier = modifier.holdOk(onClick, onLong),
+        modifier = modifier.focusRequester(self).holdOk(onClick, onLong?.let { l -> { l(self) } }),
         interactionSource = interaction,
         shape = androidx.tv.material3.CardDefaults.shape(MediaUi.Card),
         colors = androidx.tv.material3.CardDefaults.colors(containerColor = Color.White.copy(alpha = 0.07f)),
@@ -564,7 +570,7 @@ private fun PosterCard(item: PlexMediaItem, width: Dp, modifier: Modifier = Modi
     LaunchedEffect(focused) { if (focused) onFocus() }
     Column(modifier.width(width)) {
         val menu = LocalItemMenu.current
-        DockTile(onClick, interaction, Modifier.fillMaxWidth().aspectRatio(2f / 3f), onLong = menu?.let { m -> { m(item) } }) {
+        DockTile(onClick, interaction, Modifier.fillMaxWidth().aspectRatio(2f / 3f), onLong = menu?.let { m -> { from -> m(item, from) } }) {
             PlexImage(env.images, item.thumb ?: item.grandparentThumb, 240, 360, Modifier.fillMaxSize())
             WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
             item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
@@ -596,7 +602,7 @@ private fun LandscapeCard(item: PlexMediaItem, width: Dp, label: String?, sub: S
     LaunchedEffect(focused) { if (focused) onFocus() }
     Column(modifier.width(width)) {
         val menu = LocalItemMenu.current
-        DockTile(onClick, interaction, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onLong = menu?.let { m -> { m(item) } }) {
+        DockTile(onClick, interaction, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onLong = menu?.let { m -> { from -> m(item, from) } }) {
             PlexImage(env.images, item.landscapeImage, 400, 225, Modifier.fillMaxSize())
             if (item.isEpisode && item.watched && item.progress == null) WatchBadge(item, Modifier.align(Alignment.TopEnd).padding(6.dp))
             if (!bare) item.progress?.let { ProgressBar(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth()) }
@@ -764,7 +770,7 @@ private fun SectionPage(section: PlexSection) {
     // der Kopf mit den Reitern blendet dann aus und kommt zurück, sobald es wieder nach oben geht
     var heroMode by remember { mutableStateOf(false) }
     // ▼ von den Reitern springt in den Empfehlungen direkt in die erste Reihe (über die Empfehlungs-Kachel hinweg)
-    val firstRowFocus = remember { FocusRequester() }
+    val firstRowFocus = remember { SafeFocus() }
     var hasFirstRow by remember { mutableStateOf(false) }
     val headerAlpha by androidx.compose.animation.core.animateFloatAsState(if (heroMode && tab == SectionTab.Recommended) 0f else 1f, tween(250), label = "head")
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -781,7 +787,7 @@ private fun SectionPage(section: PlexSection) {
                 SectionTab.entries.forEach { t ->
                     GlassChip(tr(t.label), { tab = t; if (t != SectionTab.Library) genreKey = null }, selected = tab == t,
                         modifier = (if (tab == t) Modifier.focusRequester(tabFocus) else Modifier)
-                            .focusProperties { if (tab == SectionTab.Recommended && hasFirstRow) down = firstRowFocus })
+                            .focusProperties { if (tab == SectionTab.Recommended && hasFirstRow) down = firstRowFocus.target })
                 }
             }
         }
@@ -796,7 +802,7 @@ private fun SectionPage(section: PlexSection) {
 }
 
 @Composable
-private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: FocusRequester, onHasFirstRow: (Boolean) -> Unit, onHeroMode: (Boolean) -> Unit) {
+private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: SafeFocus, onHasFirstRow: (Boolean) -> Unit, onHeroMode: (Boolean) -> Unit) {
     val env = LocalMedia.current
     val mem = env.memory("rec:${section.key}")
     val ck = "rec:${section.key}"
@@ -856,7 +862,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                     firstRow?.let { (r, landscape) ->
                         RowProgress(shown, heroAlpha)
                         ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = true,
-                            modifier = rowFocus.focusRequester(firstRowFocus).focusGroup()) { open(r.first, it) }
+                            modifier = rowFocus.safeFocus(firstRowFocus).focusGroup()) { open(r.first, it) }
                     }
                     Spacer(Modifier.height(RowLift))
                 }
@@ -869,7 +875,7 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Fo
                         Spacer(Modifier.weight(1f))
                         RowProgress(shown)
                         ItemRow(r.second, r.third, mem, r.first, landscape = landscape, onFocusItem = { hovered = it }, compact = true, bare = true,
-                            modifier = if (firstRow == null && i == 0) Modifier.focusRequester(firstRowFocus).focusGroup() else Modifier) { open(r.first, it) }
+                            modifier = if (firstRow == null && i == 0) Modifier.safeFocus(firstRowFocus).focusGroup() else Modifier) { open(r.first, it) }
                         Spacer(Modifier.height(RowLift))
                     }
                 }
@@ -1241,7 +1247,10 @@ private fun SeasonBar(seasons: List<PlexMediaItem>, selected: PlexMediaItem?, me
         state = state,
         modifier = Modifier.padding(start = 36.dp, top = 18.dp).width(chipW * visible + gap * (visible - 1))
             // Hinein (▲) immer auf die gewählte Staffel
-            .focusProperties { @Suppress("DEPRECATION") enter = { selected?.let { mem.req("s/${it.ratingKey}") } ?: FocusRequester.Default } }
+            .focusProperties { @Suppress("DEPRECATION") enter = {
+                val key = selected?.let { it.ratingKey ?: it.key }
+                if (key != null && state.layoutInfo.visibleItemsInfo.any { it.key == key }) mem.req("s/${selected.ratingKey}") else FocusRequester.Default
+            } }
             .focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
