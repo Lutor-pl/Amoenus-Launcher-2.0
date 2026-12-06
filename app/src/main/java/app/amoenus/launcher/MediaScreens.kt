@@ -4,6 +4,7 @@
 package app.amoenus.launcher
 
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.GridView
 
 import androidx.compose.material.icons.outlined.BookmarkAdd
 
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,6 +99,8 @@ sealed interface MediaRoute {
     data object Account : MediaRoute { override val id = "account" }
     data class Settings(val page: String) : MediaRoute { override val id = "set:$page" }
     data class Section(val section: PlexSection) : MediaRoute { override val id = "sec:${section.key}" }
+    /** Alle zuletzt hinzugefügten Titel einer Mediathek, neueste zuerst („Alle anzeigen“ auf der Startseite). */
+    data class Recent(val section: PlexSection) : MediaRoute { override val id = "recent:${section.key}" }
     data class Detail(val item: PlexMediaItem, val focusEpisode: String? = null) : MediaRoute { override val id = "det:${item.ratingKey}" }
 }
 
@@ -111,10 +115,13 @@ class FocusMemory {
     }
 }
 
+/** Zuletzt gewählte Kachel bzw. Knopf über alle Seiten – z. B. für „Abbrechen“ im Fenster „Zum Launcher zurück?“. */
+internal object LastFocused { var req: FocusRequester? = null }
+
 /** Kachel-Modifier: Fokus merken + gezielt wiederherstellen. */
 fun Modifier.remembered(mem: FocusMemory, key: String): Modifier = this
     .focusRequester(mem.req(key))
-    .onFocusChanged { if (it.isFocused) mem.last = key }
+    .onFocusChanged { if (it.isFocused) { mem.last = key; LastFocused.req = mem.req(key) } }
 
 internal val LocalMedia = staticCompositionLocalOf<MediaEnv> { error("MediaEnv fehlt") }
 
@@ -166,7 +173,7 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
 
     fun open(r: MediaRoute) {
         // Menü-Ziele (Startseite, Suche, Mediathek) ersetzen den Verlauf, Detailseiten kommen oben drauf
-        if (r is MediaRoute.Detail || r is MediaRoute.Settings) stack.add(r) else { stack.clear(); if (r != MediaRoute.Home) stack.add(MediaRoute.Home); stack.add(r) }
+        if (r is MediaRoute.Detail || r is MediaRoute.Settings || r is MediaRoute.Recent) stack.add(r) else { stack.clear(); if (r != MediaRoute.Home) stack.add(MediaRoute.Home); stack.add(r) }
         menuOpen = false
     }
 
@@ -177,11 +184,22 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
             stack.clear(); stack.add(MediaRoute.Home)
         })
 
+    val leaveScope = rememberCoroutineScope()
+    /** Die Kachel, auf der man beim Öffnen des Fensters stand. */
+    val leaveReturn = remember { arrayOfNulls<FocusRequester>(1) }
+    // Erst nachdem das Fenster weg ist – solange es offen ist, lässt es die Auswahl nicht hinaus
+    fun backToContent() = leaveScope.launch {
+        delay(60)
+        if (leaveReturn[0]?.let { runCatching { it.requestFocus() }.isSuccess } != true) runCatching { contentFocus.requestFocus() }
+    }
+    /** Zurück auf der obersten Seite: erst fragen, ob es zum Launcher gehen soll. */
+    var askLeave by remember { mutableStateOf(false) }
     fun goBack() {
         when {
+            askLeave -> { askLeave = false; backToContent() }
             menuOpen -> { menuOpen = false; runCatching { contentFocus.requestFocus() } }
             stack.size > 1 -> stack.removeAt(stack.lastIndex)
-            else -> actions.close()
+            else -> { leaveReturn[0] = LastFocused.req; askLeave = true }
         }
     }
     // Zurück auch dann, wenn gerade nichts den Fokus hat (z. B. leere Watchlist) – sonst schlösse Android die Mediatheken
@@ -223,17 +241,19 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                             MediaRoute.Account -> AccountPage(env)
                             is MediaRoute.Settings -> SettingsPage(env, top.page)
                             is MediaRoute.Section -> SectionPage(top.section)
+                            is MediaRoute.Recent -> RecentPage(top.section)
                             is MediaRoute.Detail -> DetailPage(top.item, top.focusEpisode)
                         }
                     }
                 }
             }
             SideMenu(
-                env, sections.orEmpty(), top, stack.lastOrNull { it !is MediaRoute.Detail }?.id, menuOpen, menuSwitchAt,
+                env, sections.orEmpty(), top, stack.lastOrNull { it !is MediaRoute.Detail && it !is MediaRoute.Recent }?.id, menuOpen, menuSwitchAt,
                 canEnter = { menuOpen || System.currentTimeMillis() - leftAt[0] < 700 },
                 onOpenChange = { menuOpen = it },
                 onPick = { open(it) },
             )
+            if (askLeave) LeaveDialog(onOk = { askLeave = false; actions.close() }, onCancel = { askLeave = false; backToContent() })
             // OK lang gedrückt auf einer Kachel: Fenster links wie die Einstellungen
             itemMenu?.let { m -> ItemMenu(m, onClose = {
                 itemMenu = null
@@ -241,6 +261,29 @@ fun MediaApp(source: MediaSource, images: ImageSource, refreshTick: Int, actions
                 val from = itemMenuReturn[0]; itemMenuReturn[0] = null
                 if (from == null || runCatching { from.requestFocus() }.isFailure) runCatching { contentFocus.requestFocus() }
             }) }
+        }
+    }
+}
+
+/** Kleines Fenster: „Zum Launcher zurück?“ – OK verlässt die Mediatheken, Abbrechen oder Zurück bleibt. */
+@Composable
+private fun LeaveDialog(onOk: () -> Unit, onCancel: () -> Unit) {
+    val ok = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(50); runCatching { ok.requestFocus() } }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+        // Alles mittig: Frage, Hinweis und die beiden Knöpfe
+        Column(Modifier.width(400.dp).frosted(RoundedCornerShape(24.dp)).trapFocus().padding(horizontal = 24.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(tr("Zum Launcher zurück?"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.height(6.dp))
+            Text(tr("Die Mediatheken werden verlassen."), color = MediaUi.Soft, fontSize = 14.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                GlassChip(tr("OK"), onOk, icon = Icons.Outlined.Check, height = 40.dp, fontSize = 15f, modifier = Modifier.focusRequester(ok))
+                GlassChip(tr("Abbrechen"), onCancel, icon = Icons.Outlined.Close, height = 40.dp, fontSize = 15f)
+            }
         }
     }
 }
@@ -263,8 +306,12 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
     val page = pages.lastOrNull()
     // Alle Fenster so schmal wie das Hauptmenü – auch die Server-Übersicht (Inhalt untereinander)
     val width by animateDpAsState(if (open) MenuExpanded else MenuCollapsed, tween(180), label = "menu")
-    fun push(p: String) { switchAt[0] = System.currentTimeMillis(); pages.add(p) }
-    fun pop() { switchAt[0] = System.currentTimeMillis(); if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
+    // Vor jedem Seitenwechsel hält ein unsichtbarer Platz im Fenster die Auswahl fest – sonst fiele sie, während die
+    // alte Seite verschwindet und die neue noch lädt, auf die Kachel hinter dem Fenster
+    val hold = remember { FocusRequester() }
+    fun keep() { if (pages.isNotEmpty()) runCatching { hold.requestFocus() } }
+    fun push(p: String) { switchAt[0] = System.currentTimeMillis(); keep(); pages.add(p) }
+    fun pop() { switchAt[0] = System.currentTimeMillis(); keep(); if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) }
     val panelEnv = remember(env) {
         MediaEnv(env.source, env.images, env.actions, { r ->
             // Unterseiten (auch die Server-Übersicht) bleiben im Fenster; Zurück führt eine Ebene hoch
@@ -304,8 +351,10 @@ private fun SideMenu(env: MediaEnv, sections: List<PlexSection>, current: MediaR
                     true
                 }
         ) {
+            Box(Modifier.size(1.dp).focusRequester(hold).focusable())
             key(page) {
-                CompositionLocalProvider(LocalMedia provides panelEnv, LocalEmbeddedPage provides true, LocalPanelMemory provides panelMemory, LocalPanelPage provides page) {
+                CompositionLocalProvider(LocalMedia provides panelEnv, LocalEmbeddedPage provides true, LocalPanelMemory provides panelMemory, LocalPanelPage provides page,
+                    LocalMediaPanelBack provides { pop() }) {
                     if (page == "account") AccountPage(panelEnv) else SettingsPage(panelEnv, page)
                 }
             }
@@ -669,21 +718,44 @@ private fun Modifier.pinRow(index: Int): Modifier {
 }
 
 /** Reihe aus Postern oder Querformat-Kacheln. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun ItemRow(title: String, items: List<PlexMediaItem>, mem: FocusMemory, rowKey: String, landscape: Boolean, onFocusItem: (PlexMediaItem) -> Unit,
-                    modifier: Modifier = Modifier, compact: Boolean = false, bare: Boolean = true, onClick: (PlexMediaItem) -> Unit) {
+                    modifier: Modifier = Modifier, compact: Boolean = false, bare: Boolean = true, onShowAll: (() -> Unit)? = null,
+                    onClick: (PlexMediaItem) -> Unit) {
     if (items.isEmpty()) return
     Column(modifier) {
         RowTitle(title)
         CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (LocalRowSpec.current ?: androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current)) {
-        LazyRow(contentPadding = PaddingValues(horizontal = 36.dp, vertical = if (compact) 12.dp else 26.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            items(items, key = { it.ratingKey ?: it.key }) { it ->
+        // ▲/▼ in eine Reihe landet immer auf der ersten Kachel links. Verlässt man die Reihe nach oben oder unten,
+        // rollt sie (unsichtbar) an den Anfang zurück – „Zurück“ von der Detailseite landet weiter auf der gewählten Kachel.
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val first = remember { SafeFocus() }
+        val vertical = remember { booleanArrayOf(false) }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        LazyRow(
+            Modifier
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown) vertical[0] = e.key == Key.DirectionUp || e.key == Key.DirectionDown
+                    false
+                }
+                .onFocusChanged { if (!it.hasFocus && vertical[0] && rowState.firstVisibleItemIndex > 0) scope.launch { rowState.scrollToItem(0) } }
+                .focusProperties {
+                    @Suppress("DEPRECATION")
+                    enter = { d -> if (d == FocusDirection.Down || d == FocusDirection.Up) first.target else FocusRequester.Default }
+                }
+                .focusGroup(),
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = 36.dp, vertical = if (compact) 12.dp else 26.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            itemsIndexed(items, key = { _, it -> it.ratingKey ?: it.key }) { i, it ->
                 val k = "$rowKey/${it.ratingKey}"
+                val m = Modifier.remembered(mem, k).then(if (i == 0) Modifier.safeFocus(first) else Modifier)
                 if (landscape) LandscapeCard(it, 232.dp, it.displayTitle, it.episodeLine ?: it.remainingMinutes?.let { r -> tr("noch %s").format(formatMinutes(r)) },
-                    Modifier.remembered(mem, k), bare = bare, onFocus = { onFocusItem(it) }) { onClick(it) }
-                else PosterCard(it, 116.dp, Modifier.remembered(mem, k), bare = bare, onFocus = { onFocusItem(it) }) { onClick(it) }
+                    m, bare = bare, onFocus = { onFocusItem(it) }) { onClick(it) }
+                else PosterCard(it, 116.dp, m, bare = bare, onFocus = { onFocusItem(it) }) { onClick(it) }
             }
+            // Hinter der letzten Kachel: alle Titel im Raster
+            onShowAll?.let { all -> item(key = "__all__") { ShowAllCard(if (landscape) 232.dp else 116.dp, landscape, Modifier.remembered(mem, "$rowKey/all"), all) } }
         }
         }
     }
@@ -710,6 +782,14 @@ private fun HomePage(sections: List<PlexSection>) {
             sections.forEach { s -> launch { env.source.recentlyAdded(s, 24)?.let { recent[s.key] = it; env.cache["home.recent"] = HashMap(recent) } } }
         }
         env.cache["home.tick"] = env.refreshTick
+    }
+    // Gesehen/ungesehen geändert (Fenster nach langem OK, Detailseite): Kachel sofort raus, dann neu laden
+    LaunchedEffect(ProgressBus.tick) {
+        if (ProgressBus.tick == 0) return@LaunchedEffect
+        val before = cont.orEmpty()
+        val after = before.without(ProgressBus.lastKey)
+        if (after.size != before.size) { cont = after; env.cache["home.cont"] = after; mem.reselect("cont", before, after, ProgressBus.lastKey) }
+        env.source.continueWatching()?.let { fresh -> val cur = cont.orEmpty(); cont = fresh; env.cache["home.cont"] = fresh; mem.reselect("cont", cur, fresh, null) }
     }
     LaunchedEffect(cont, recent.size) {
         if (focusedItem == null) focusedItem = cont?.firstOrNull() ?: sections.firstNotNullOfOrNull { recent[it.key]?.firstOrNull() }
@@ -744,7 +824,7 @@ private fun HomePage(sections: List<PlexSection>) {
                         Spacer(Modifier.weight(1f))
                         RowProgress(focusedItem)
                         ItemRow(tr("Zuletzt hinzugefügt in %s").format(s.title), recent[s.key].orEmpty(), mem, s.key, landscape = false,
-                            onFocusItem = { hoveredItem = it }, compact = true, bare = true) { env.openItem(it) }
+                            onFocusItem = { hoveredItem = it }, compact = true, bare = true, onShowAll = { env.open(MediaRoute.Recent(s)) }) { env.openItem(it) }
                         Spacer(Modifier.height(RowLift))
                     }
                 }
@@ -823,6 +903,14 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Sa
         env.cache[ck] = Triple(rec, prog.orEmpty(), recent.orEmpty()); env.cache["$ck.tick"] = env.refreshTick
         loaded = true
     }
+    LaunchedEffect(ProgressBus.tick) {
+        if (ProgressBus.tick == 0 || !loaded) return@LaunchedEffect
+        val before = prog.orEmpty()
+        val after = before.without(ProgressBus.lastKey)
+        if (after.size != before.size) { prog = after; mem.reselect("prog", before, after, ProgressBus.lastKey) }
+        env.source.inProgress(section)?.let { fresh -> val cur = prog.orEmpty(); prog = fresh; mem.reselect("prog", cur, fresh, null) }
+        env.cache[ck] = Triple(rec, prog.orEmpty(), recent.orEmpty())
+    }
     // Oben die Empfehlung im selben Aufbau wie die Reihen (großes Bild, schwebender Text) mit einem Info-Knopf.
     // Geht es nach unten in eine Reihe, zeigen Bild und Text den gewählten Titel, die Reihe steht ganz unten. Beim Wischen wechselt beides erst nach einer
     // halben Sekunde, damit beim schnellen Durchwischen nicht jedes Bild geladen wird
@@ -884,15 +972,41 @@ private fun RecommendedTab(section: PlexSection, topInset: Dp, firstRowFocus: Sa
     }
 }
 
+/** „Alle anzeigen“ der Startseite: alle Titel einer Mediathek im Raster, oben der zuletzt hinzugefügte. */
+@Composable
+private fun RecentPage(section: PlexSection) {
+    Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
+        Text(tr("Zuletzt hinzugefügt in %s").format(section.title), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 36.dp, bottom = 12.dp))
+        LibraryTab(section, null, {}, fixedSort = SortMode.Added)
+    }
+}
+
+/** Letzte Kachel einer Reihe: öffnet alle Titel. */
+@Composable
+private fun ShowAllCard(width: Dp, landscape: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    DockTile(onClick, interaction, modifier.width(width).aspectRatio(if (landscape) 16f / 9f else 2f / 3f)) {
+        Column(Modifier.fillMaxSize().background(if (focused) MediaUi.Focus else Color.Transparent), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Outlined.GridView, null, tint = if (focused) MediaUi.FocusText else Color.White, modifier = Modifier.size(30.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(tr("Alle anzeigen"), color = if (focused) MediaUi.FocusText else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
 private enum class SortMode(val label: String, val sort: String) {
     Title("Titel", "titleSort"), Added("Neu hinzugefügt", "addedAt:desc"), Year("Jahr", "year:desc"), Rating("Bewertung", "audienceRating:desc")
 }
 
 @Composable
-private fun LibraryTab(section: PlexSection, genre: PlexGenre?, onClearGenre: () -> Unit) {
+private fun LibraryTab(section: PlexSection, genre: PlexGenre?, onClearGenre: () -> Unit, fixedSort: SortMode? = null) {
     val env = LocalMedia.current
-    val mem = env.memory("lib:${section.key}:${genre?.key}")
-    var sort by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SortMode.Title) }
+    val mem = env.memory("lib:${section.key}:${genre?.key}:${fixedSort?.name}")
+    var sort by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(fixedSort ?: SortMode.Title) }
     var unwatched by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val ck = "lib:${section.key}:${sort.name}:$unwatched:${genre?.key}"
     @Suppress("UNCHECKED_CAST")
@@ -947,8 +1061,10 @@ private fun LibraryTab(section: PlexSection, genre: PlexGenre?, onClearGenre: ()
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 36.dp, end = 36.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            SortMode.entries.forEach { m -> GlassChip(tr(m.label), { sort = m }, selected = sort == m, height = 30.dp, fontSize = 12f) }
-            Spacer(Modifier.width(10.dp))
+            if (fixedSort == null) {
+                SortMode.entries.forEach { m -> GlassChip(tr(m.label), { sort = m }, selected = sort == m, height = 30.dp, fontSize = 12f) }
+                Spacer(Modifier.width(10.dp))
+            }
             GlassChip(tr("Ungesehen"), { unwatched = !unwatched }, selected = unwatched, icon = Icons.Outlined.VisibilityOff, height = 30.dp, fontSize = 12f)
             genre?.let { g -> GlassChip(g.title, onClearGenre, selected = true, icon = Icons.Outlined.Close, height = 30.dp, fontSize = 12f) }
             Spacer(Modifier.weight(1f))
@@ -1054,7 +1170,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
     // Titel, deren Fortschritt mit „Ungesehen“/„Gesehen“ zurückgesetzt wurde (Plex hat ihn gelöscht)
     var progressCleared by remember { mutableStateOf<Set<String>>(emptySet()) }
     // Nach einer Änderung Reihen (Weiterschauen, Fortsetzen, Mediathek) beim Zurückgehen neu laden
-    fun dropProgressCaches() = env.dropProgressCaches()
+    fun dropProgressCaches(k: String) { env.dropProgressCaches(); ProgressBus.changed(k) }
     var onWatchlist by remember { mutableStateOf<Boolean?>(null) }
     val isShowPage = start.isShow || start.isSeason || start.isEpisode
 
@@ -1166,14 +1282,14 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                     GlassChip(null, {
                         val k = key ?: return@GlassChip
                         if (!watched) scope.launch {
-                            if (env.source.setWatched(k, true)) { watchedOverride = watchedOverride + (k to true); progressCleared = progressCleared + k; dropProgressCaches() }
+                            if (env.source.setWatched(k, true)) { watchedOverride = watchedOverride + (k to true); progressCleared = progressCleared + k; dropProgressCaches(k) }
                         }
                     }, icon = Icons.Outlined.Check, selected = watched, description = tr("Gesehen"), modifier = Modifier.remembered(mem, "btn/watched"))
                     GlassChip(null, {
                         val k = key ?: return@GlassChip
                         // Auch bei angefangenen Titeln: als ungesehen markieren und den Fortschritt auf den Anfang setzen
                         if (watched || resumable) scope.launch {
-                            if (env.source.setWatched(k, false)) { watchedOverride = watchedOverride + (k to false); progressCleared = progressCleared + k; dropProgressCaches() }
+                            if (env.source.setWatched(k, false)) { watchedOverride = watchedOverride + (k to false); progressCleared = progressCleared + k; dropProgressCaches(k) }
                         }
                     }, icon = Icons.Outlined.VisibilityOff, selected = !watched && !resumable, description = tr("Ungesehen"), modifier = Modifier.remembered(mem, "btn/unwatched"))
                     if (main.guid != null) GlassChip(null, {
@@ -1265,6 +1381,30 @@ private fun SeasonBar(seasons: List<PlexMediaItem>, selected: PlexMediaItem?, me
 }
 
 /** Nach „gesehen/ungesehen“: Reihen (Weiterschauen, Fortsetzen, Mediathek) beim nächsten Öffnen neu laden. */
+/**
+ * Meldet „gesehen/ungesehen geändert“ an alle Seiten: „Weiterschauen“ und „Fortsetzen“ nehmen die Kachel sofort heraus
+ * und laden danach im Hintergrund neu.
+ */
+internal object ProgressBus {
+    var tick by androidx.compose.runtime.mutableIntStateOf(0)
+    var lastKey: String? = null
+    fun changed(key: String?) { lastKey = key; tick++ }
+}
+
+/** Kachel [key] (Film, Folge, Staffel oder Serie) aus einer Fortsetzen-Liste nehmen. */
+internal fun List<PlexMediaItem>.without(key: String?) =
+    if (key == null) this else filterNot { it.ratingKey == key || it.parentRatingKey == key || it.grandparentRatingKey == key }
+
+/**
+ * Nach dem Herausnehmen die Auswahl auf die Nachbar-Kachel derselben Reihe setzen (sonst fiele sie ins Leere).
+ */
+internal suspend fun FocusMemory.reselect(row: String, before: List<PlexMediaItem>, after: List<PlexMediaItem>, key: String?) {
+    val gone = before.indexOfFirst { it !in after }
+    if (gone < 0 || last != "$row/${before[gone].ratingKey}") return
+    val next = after.getOrNull(gone.coerceAtMost(after.lastIndex)) ?: return
+    repeat(10) { if (runCatching { req("$row/${next.ratingKey}").requestFocus() }.isSuccess) return; delay(40) }
+}
+
 internal fun MediaEnv.dropProgressCaches() { cache.keys.removeAll { it == "home.tick" || it.endsWith(".tick") || it.startsWith("lib:") } }
 
 /**
@@ -1347,7 +1487,10 @@ private fun ItemMenu(item: PlexMediaItem, onClose: () -> Unit, extra: (@Composab
                     val started = if (item.isShow || item.isSeason) (item.viewedLeafCount ?: 0) > 0 else (item.viewOffset ?: 0) > 0
                     fun mark(w: Boolean) {
                         val k = item.ratingKey ?: return
-                        scope.launch { if (env.source.setWatched(k, w)) env.dropProgressCaches(); onClose() }
+                        scope.launch {
+                            if (env.source.setWatched(k, w)) { env.dropProgressCaches(); ProgressBus.changed(k) }
+                            onClose()
+                        }
                     }
                     if (!fullyWatched) GlassRow(tr("Als angesehen markieren"), { mark(true) }, icon = androidx.compose.material.icons.Icons.Outlined.CheckCircle)
                     if (fullyWatched || started) GlassRow(tr("Als nicht angesehen markieren"), { mark(false) }, icon = Icons.Outlined.VisibilityOff)

@@ -126,20 +126,28 @@ fun Modifier.frosted(shape: Shape): Modifier = composed {
         .border(1.5.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.14f))), shape)
 }
 
+/**
+ * Rauchglas über laufendem Film: dunkel getönt und durchsichtig (Android 11 kann Video dahinter nicht weichzeichnen),
+ * oben etwas heller, feine Kante. Für Datenfluss-Fenster und Bedienleiste im Player.
+ */
+fun Modifier.smokyGlass(shape: Shape): Modifier = this
+    .background(Brush.verticalGradient(listOf(Color(0xFF15181D).copy(alpha = 0.62f), Color(0xFF0B0D10).copy(alpha = 0.70f))), shape)
+    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))), shape)
+
 /** Ausgewählt wie die Zeilen im Launcher: fast weiß, leicht größer. */
 fun Modifier.glassFocus(focused: Boolean, shape: Shape): Modifier = composed {
     // Ohne Rahmen und ohne Lichthof – wie die ausgewählte Zeile in den Fenstern des Launchers
     val t by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, androidx.compose.animation.core.tween(150), label = "gf")
     this.graphicsLayer { val sc = 1f + 0.02f * t; scaleX = sc; scaleY = sc }
+        .background(Color(0xFFF2F3F5).copy(alpha = 0.95f * t), shape)
         .clip(shape)
-        .background(Color(0xFFF2F3F5).copy(alpha = 0.95f * t))
 }
 
 /**
  * OK kurz drücken = [onClick], OK gedrückt halten ([holdMs]) = [onLong] (z. B. Fenster mit Ansehen, Watchlist, Dateiinfo).
  * Fängt OK selbst ab, damit nach dem langen Druck nicht zusätzlich der normale Klick ausgelöst wird.
  */
-fun Modifier.holdOk(onClick: () -> Unit, onLong: (() -> Unit)?, holdMs: Long = 2000): Modifier = if (onLong == null) this else composed {
+fun Modifier.holdOk(onClick: () -> Unit, onLong: (() -> Unit)?, holdMs: Long = 1000): Modifier = if (onLong == null) this else composed {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val job = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     val fired = remember { booleanArrayOf(false) }
@@ -214,8 +222,9 @@ fun GlassChip(
     Row(
         modifier
             .height(height)
-            .clip(RoundedCornerShape(height / 2))
-            .background(bg)
+            // Füllung direkt als Form malen statt zuschneiden – der Zuschnitt fällt auf manchen Fernsehern aus,
+            // dann wäre die Füllung eckig
+            .background(bg, RoundedCornerShape(height / 2))
             .border(1.dp, if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.28f), RoundedCornerShape(height / 2))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)

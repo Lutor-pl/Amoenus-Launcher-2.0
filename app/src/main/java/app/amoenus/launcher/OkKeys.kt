@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
-private const val LONG_PRESS_MS = 2_000L
+private const val LONG_PRESS_MS = 1_000L
 
 /**
  * Kurzer und langer OK-Druck, selbst gemessen.

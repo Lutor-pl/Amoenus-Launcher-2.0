@@ -5,6 +5,7 @@ package app.amoenus.launcher
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,12 +82,14 @@ private fun SetRow(
     // Im Seitenfenster: gewählte Zeile merken und nach „Zurück“ wieder auswählen
     val memory = LocalPanelMemory.current; val pageId = LocalPanelPage.current
     val self = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (memory != null && pageId != null && memory[pageId] == title) { delay(160); runCatching { self.requestFocus() } } }
+    // Gemerkte Zeile (Stand beim Öffnen der Seite) sofort wählen – ohne Umweg über die erste Zeile
+    val restore = LocalRestoreRow.current?.takeIf { it.title == title }
+    LaunchedEffect(Unit) { if (restore != null) runCatching { self.requestFocus() } }
     GlassRow(
         title, onClick,
-        modifier.focusRequester(self).onFocusChanged { if (it.isFocused && memory != null && pageId != null) memory[pageId] = title },
+        modifier.then(if (restore != null) Modifier.safeFocus(restore.focus) else Modifier).focusRequester(self).onFocusChanged { if (it.isFocused && memory != null && pageId != null) memory[pageId] = title },
         leading = radio?.let { r -> { RadioDot(r) } },
-        icon = icon, value = value, subtitle = subtitle, chevron = chevron,
+        icon = icon, value = value, subtitle = subtitle, chevron = false, // ohne › – ◀ und OK reichen
         trailing = toggle?.let { on -> { Spacer(Modifier.width(8.dp)); GlassSwitch(on) } },
     )
 }
@@ -98,27 +101,46 @@ private fun SetSection(text: String) {
 }
 
 /** Rahmen einer Einstellungsseite: Glasfenster links, Titel, Liste. Der erste Eintrag bekommt den Fokus. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = null, content: androidx.compose.foundation.lazy.LazyListScope.(first: FocusRequester) -> Unit) {
     val first = remember { FocusRequester() }
     val header = remember { FocusRequester() }
     val embedded = LocalEmbeddedPage.current
-    // Auch nach dem Laden (Lade-Kreis → Liste) den Fokus neu setzen. Gibt es noch keine Zeile, hält die
-    // Kopfzeile die Auswahl fest, damit sie nicht aus dem Fenster fällt.
+    val remembered = LocalPanelMemory.current?.get(LocalPanelPage.current ?: "")
+    val restore = remember { RestoreRow(remembered, SafeFocus()) }
+    val back = LocalMediaPanelBack.current
+    var headerFocused by remember { mutableStateOf(false) }
+    var inside by remember { mutableStateOf(false) }
+    // Hat schon eine Zeile die Auswahl (gemerkte Zeile nach „Zurück“), ist der Titel nicht mehr wählbar
+    var settled by remember { mutableStateOf(false) }
+    // Die Kopfzeile hält die Auswahl nur fest, solange noch keine Zeile da ist (Lade-Kreis), damit sie nicht aus
+    // dem Fenster fällt. Die erste Zeile wird nur gewählt, wenn keine gemerkte Zeile sich die Auswahl schon geholt hat –
+    // sonst blitzte nach „Zurück“ kurz „Profil wechseln“ auf, bevor „Server“ kam.
     LaunchedEffect(focusKey) {
-        if (embedded) runCatching { header.requestFocus() }
-        delay(120)
+        if (embedded && !inside) runCatching { header.requestFocus() }
+        delay(if (remembered != null) 250 else 60)
+        if (embedded && inside && !headerFocused) return@LaunchedEffect
         if (runCatching { first.requestFocus() }.isFailure && embedded) runCatching { header.requestFocus() }
     }
     if (LocalEmbeddedPage.current) {
-        // Im Seitenfenster: ohne eigenes Glas, mit Pfeil für „Zurück“
-        // ▲ ▼ bleiben im Fenster; nur ▶ führt hinaus
-        Column(Modifier.fillMaxSize().trapFocusExceptRight()) {
-            FrostTitle(title, Modifier.focusRequester(header).focusable()) {
+        // Im Seitenfenster: ohne eigenes Glas, mit Pfeil für „Zurück“. Alle Richtungen bleiben im Fenster
+        // (wie im Server-Fenster); „Zurück“ führt eine Ebene hoch.
+        // Verschwindet beim Seitenwechsel die gewählte Zeile, holt Android den Fokus selbst zurück und nähme die
+        // erste Zeile – hier landet er stattdessen gleich auf der gemerkten Zeile
+        Column(Modifier.fillMaxSize()
+            .focusProperties { @Suppress("DEPRECATION") enter = { restore.focus.target } }
+            .onFocusChanged { inside = it.hasFocus; if (it.hasFocus && !headerFocused) settled = true }
+            .onPreviewKeyEvent { e -> panelArrows(e, inside, back) }
+            .trapFocus()) {
+            FrostTitle(title, Modifier.focusProperties { canFocus = !settled }.focusRequester(header)
+                .onFocusChanged { headerFocused = it.isFocused }.focusable()) {
                 Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(18.dp))
             }
             subtitle?.let { Text(it, color = Glass.TextDim, fontSize = Glass.RowSub, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp)) { content(first) }
+            androidx.compose.runtime.CompositionLocalProvider(LocalRestoreRow provides restore) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp)) { content(first) }
+            }
         }
         return
     }
@@ -131,6 +153,26 @@ private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = nu
         }
     }
 }
+
+/** Pfeile im Seitenfenster: ▶ bleibt im Fenster, ◀ geht eine Ebene zurück (wie die Zurück-Taste). */
+private fun panelArrows(e: androidx.compose.ui.input.key.KeyEvent, inside: Boolean, back: (() -> Unit)?): Boolean {
+    if (!inside) return false
+    return when (e.key) {
+        androidx.compose.ui.input.key.Key.DirectionRight -> true
+        androidx.compose.ui.input.key.Key.DirectionLeft -> {
+            if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) back?.invoke()
+            back != null
+        }
+        else -> false
+    }
+}
+
+/** Eine Ebene zurück im Seitenfenster (wie die Zurück-Taste). */
+internal val LocalMediaPanelBack = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** Die beim Öffnen einer Seite gemerkte Zeile: sie holt sich die Auswahl sofort. */
+internal class RestoreRow(val title: String?, val focus: SafeFocus)
+internal val LocalRestoreRow = androidx.compose.runtime.staticCompositionLocalOf<RestoreRow?> { null }
 
 /** Seitenfenster: zuletzt gewählte Zeile je Seite (Seite → Zeilentitel) und die aktuelle Seite. */
 internal val LocalPanelMemory = androidx.compose.runtime.staticCompositionLocalOf<MutableMap<String, String>?> { null }
@@ -446,14 +488,52 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
         }
     }
     val first = remember { FocusRequester() }
-    // Fokus nach jedem Laden neu setzen (Lade-Kreis → Liste), damit er nicht verloren geht
-    LaunchedEffect(loaded, sessions.isNullOrEmpty()) { delay(150); runCatching { first.requestFocus() } }
+    // Jede Kachel ist auswählbar (ohne Funktion), damit die Auswahl im Fenster bleibt. Beim Aktualisieren alle 5 s
+    // werden Kacheln neu gebaut – dann kommt der Fokus auf dieselbe Kachel zurück (oder die erste).
+    val reqs = remember { HashMap<String, FocusRequester>() }
+    fun req(k: String) = reqs.getOrPut(k) { FocusRequester() }
+    val last = remember { arrayOf<String?>(null) }
+    var inside by remember { mutableStateOf(false) }
+    fun tile(k: String) = Modifier.focusRequester(req(k)).onFocusChanged { if (it.isFocused) last[0] = k }
+    val st = stats
+    val list = sessions
+    val order = buildList {
+        if (st != null) addAll(listOf("cpu", "ram", "bw")) else if (loaded) add("owner")
+        when {
+            list == null && !loaded -> add("spin")
+            list.isNullOrEmpty() -> add("none")
+            else -> list.forEachIndexed { i, se -> add("s/${se.user}/${se.item.ratingKey}/$i") }
+        }
+    }
+    val header = remember { FocusRequester() }
+    val back = LocalMediaPanelBack.current
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Sofort die Kopfzeile wählen, solange die Auswahl noch im Fenster ist – sonst fällt sie beim Seitenwechsel
+    // auf die Kachel dahinter und lässt sich von dort nicht mehr zurückholen
+    LaunchedEffect(Unit) { runCatching { header.requestFocus() } }
+    LaunchedEffect(order, active) {
+        delay(150)
+        if (!active) { runCatching { first.requestFocus() }; return@LaunchedEffect }
+        // Die gewählte Kachel (oder, wenn sie weg ist, die erste) wieder wählen – auch wenn die Auswahl beim Umbau
+        // schon hinter das Fenster gefallen ist
+        val k = last[0]?.takeIf { it in order } ?: order.firstOrNull() ?: return@LaunchedEffect
+        // Die Liste baut ihre Zeilen erst beim Messen – bis zu 1 s lang erneut versuchen
+        if (!inside || last[0] != k) repeat(20) {
+            // Neue Kacheln oben schieben die Liste sonst nach unten weg (sie bleibt an der Überschrift stehen)
+            if (k == order.first()) runCatching { listState.scrollToItem(0) }
+            if (runCatching { req(k).requestFocus() }.isSuccess && last[0] == k) return@LaunchedEffect
+            delay(50)
+        }
+    }
     val embedded = LocalEmbeddedPage.current
     Box(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp))) {
-        Column(Modifier.fillMaxSize().then(if (embedded) Modifier.trapFocusExceptRight() else Modifier.clip(RoundedCornerShape(20.dp))
+        // Im Seitenfenster bleiben alle Richtungen im Fenster (Zurück-Taste führt eine Ebene hoch)
+        Column(Modifier.fillMaxSize().onFocusChanged { inside = it.hasFocus }
+            .onPreviewKeyEvent { e -> embedded && panelArrows(e, inside, back) }
+            .then(if (embedded) Modifier.trapFocus() else Modifier.clip(RoundedCornerShape(20.dp))
             .frosted(RoundedCornerShape(24.dp)).trapFocus().padding(18.dp))) {
             // Schmal wie die anderen Fenster: Kopf, Auslastung und Wiedergaben untereinander, alles scrollt mit
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.focusRequester(header).focusable(), verticalAlignment = Alignment.CenterVertically) {
                 if (embedded) { Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)) }
                 Text(info?.name ?: env.source.serverLabel().first ?: tr("Server"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -474,31 +554,28 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
                 if (busy) MediaSpinner(Modifier.padding(top = 10.dp), 26.dp)
                 return@Column
             }
-            val st = stats
-            val list = sessions
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp, start = 2.dp, end = 2.dp)) {
                 if (st != null) {
-                    item { StatCard(tr("CPU"), st.cpu.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.cpuPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
-                        st.cpu, st.cpuPlex, 100f, Modifier.fillMaxWidth()) }
-                    item { StatCard(tr("Arbeitsspeicher"), st.ram.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.ramPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
-                        st.ram, st.ramPlex, 100f, Modifier.fillMaxWidth()) }
-                    item {
+                    item(key = "cpu") { StatCard(tr("CPU"), st.cpu.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.cpuPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
+                        st.cpu, st.cpuPlex, 100f, tile("cpu").fillMaxWidth()) }
+                    item(key = "ram") { StatCard(tr("Arbeitsspeicher"), st.ram.lastOrNull()?.let { "%d %%".format(it.toInt()) }, st.ramPlex.lastOrNull()?.let { tr("davon Plex %d %%").format(it.toInt()) },
+                        st.ram, st.ramPlex, 100f, tile("ram").fillMaxWidth()) }
+                    item(key = "bw") {
                         val total = st.bwLocal.zip(st.bwRemote) { a, b -> a + b }
                         StatCard(tr("Bandbreite"), total.lastOrNull()?.let { "%.1f Mbit/s".format(I18n.locale, it) },
                             tr("Lokal %1\$.1f · Fern %2\$.1f").format(I18n.locale, st.bwLocal.lastOrNull() ?: 0f, st.bwRemote.lastOrNull() ?: 0f),
-                            st.bwLocal, st.bwRemote, null, Modifier.fillMaxWidth())
+                            st.bwLocal, st.bwRemote, null, tile("bw").fillMaxWidth())
                     }
-                } else if (loaded) item { Text(tr("Auslastung gibt Plex nur dem Besitzer des Servers heraus."), color = MediaUi.Soft, fontSize = 13.sp) }
-                item {
+                } else if (loaded) item(key = "owner") { InfoTile(tr("Auslastung gibt Plex nur dem Besitzer des Servers heraus."), tile("owner")) }
+                item(key = "head") {
                     Text(tr("Läuft gerade").uppercase(I18n.locale) + if (active) "  ·  " + tr("aktualisiert alle 5 s") else "",
                         color = MediaUi.Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 when {
-                    list == null && !loaded -> item { MediaSpinner(Modifier.padding(12.dp).focusRequester(first).focusable(), 28.dp) }
-                    list.isNullOrEmpty() -> item { Text(tr("Gerade schaut niemand."), color = MediaUi.Soft, fontSize = 14.sp,
-                        modifier = Modifier.padding(6.dp).focusRequester(first).focusable()) }
-                    else -> itemsIndexed(list, key = { i, it -> "${it.user}/${it.item.ratingKey}/$i" }) { i, se ->
-                        SessionRow(env, se, if (i == 0) Modifier.focusRequester(first) else Modifier)
+                    list == null && !loaded -> item(key = "spin") { MediaSpinner(Modifier.padding(12.dp).then(tile("spin")).focusable(), 28.dp) }
+                    list.isNullOrEmpty() -> item(key = "none") { InfoTile(tr("Gerade schaut niemand."), tile("none")) }
+                    else -> itemsIndexed(list, key = { i, it -> "s/${it.user}/${it.item.ratingKey}/$i" }) { i, se ->
+                        SessionRow(env, se, tile("s/${se.user}/${se.item.ratingKey}/$i"))
                     }
                 }
             }
@@ -506,16 +583,28 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
     }
 }
 
+/** Auswählbare Hinweis-Kachel ohne Funktion – hält die Auswahl im Fenster. */
+@Composable
+private fun InfoTile(text: String, modifier: Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Text(text, color = if (focused) MediaUi.FocusText else MediaUi.Soft, fontSize = 14.sp,
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.06f))
+            .focusable(interactionSource = interaction).padding(horizontal = 12.dp, vertical = 11.dp))
+}
+
 @Composable
 private fun StatCard(title: String, value: String?, sub: String?, a: List<Float>, b: List<Float>, max: Float?, modifier: Modifier) {
-    // Kompakt für das schmale Fenster: links Name, Wert und Zusatz, rechts der Verlauf
-    Row(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f))
-        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+    // Kompakt für das schmale Fenster: links Name, Wert und Zusatz, rechts der Verlauf. Auswählbar wie die Zeilen.
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.07f))
+        .focusable(interactionSource = interaction).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title.uppercase(I18n.locale), color = MediaUi.Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Text(value ?: "–", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            sub?.let { Text(it, color = MediaUi.Soft, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(title.uppercase(I18n.locale), color = if (focused) MediaUi.FocusText.copy(alpha = 0.7f) else MediaUi.Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text(value ?: "–", color = if (focused) MediaUi.FocusText else Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            sub?.let { Text(it, color = if (focused) MediaUi.FocusText.copy(alpha = 0.7f) else MediaUi.Soft, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         androidx.compose.foundation.Canvas(Modifier.width(84.dp).height(34.dp)) {
             val top = max ?: ((a + b).maxOrNull() ?: 0f).coerceAtLeast(1f) * 1.15f

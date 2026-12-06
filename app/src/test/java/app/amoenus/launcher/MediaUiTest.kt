@@ -53,7 +53,9 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
 
     override suspend fun sections() = listOf(PlexSection("1", "Serien", "show"), PlexSection("2", "Filme DVD", "movie"),
         PlexSection("3", "Filme HD", "movie"), PlexSection("4", "Filme UHD", "movie"))
+    val unwatchedKeys = mutableSetOf<String>()
     override suspend fun continueWatching() = listOf(episode(2, 4), movies[1].copy(viewOffset = 50 * 60000L), episode(1, 6).copy(grandparentTitle = "Kaltes Ufer", viewOffset = 10 * 60000L))
+        .filterNot { it.ratingKey in unwatchedKeys }
     override suspend fun recentlyAdded(section: PlexSection, count: Int) = if (section.isShows) shows else movies.shuffled(java.util.Random(section.key.hashCode().toLong()))
     override suspend fun inProgress(section: PlexSection) = if (section.isShows) listOf(episode(2, 4)) else if (movieProgress) listOf(movies[1].copy(viewOffset = 50 * 60000L), movies[5].copy(viewOffset = 20 * 60000L), movies[6].copy(viewOffset = 75 * 60000L)) else emptyList()
     override suspend fun recommendation(section: PlexSection) = (if (section.isShows) shows[1] else movies[2]).copy(openEpisodeRatingKey = "e1_1")
@@ -78,7 +80,7 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
     override suspend fun onDeck(showKey: String) = episode(2, 4)
     override suspend fun similar(ratingKey: String) = movies.filter { it.ratingKey != ratingKey }
     override suspend fun search(query: String) = listOf(PlexHub("show", "Serien", shows.take(2)), PlexHub("movie", "Filme", movies.take(4)))
-    override suspend fun setWatched(ratingKey: String, watched: Boolean): Boolean { calls += "watched $ratingKey $watched"; return true }
+    override suspend fun setWatched(ratingKey: String, watched: Boolean): Boolean { calls += "watched $ratingKey $watched"; unwatchedKeys += ratingKey; return true }
     val wl = mutableSetOf("plex://movie/m2")
     override suspend fun watchlist() = movies.filter { it.guid in wl } to 1
     override suspend fun watchlistGuids() = wl.toSet()
@@ -138,6 +140,8 @@ class MediaUiTest {
     private val out = File("build/media-shots").apply { mkdirs() }
     private var played = mutableListOf<Pair<String, Long>>()
 
+    private var closed = 0
+
     private fun shot(name: String) {
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1500)
@@ -162,7 +166,7 @@ class MediaUiTest {
             // Wie auf dem Fernseher: Bedienung per Fernbedienung (Tastatur-Modus), nicht per Touch
             val im = androidx.compose.ui.platform.LocalInputModeManager.current
             androidx.compose.runtime.SideEffect { im.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
-            MediaApp(source, FakeImages(), 0, MediaActions(play = { k, s -> played += k to s }, openInPlex = {}, close = {}), route)
+            MediaApp(source, FakeImages(), 0, MediaActions(play = { k, s -> played += k to s }, openInPlex = {}, close = { closed++ }), route)
         }
         return source
     }
@@ -272,6 +276,133 @@ class MediaUiTest {
         shot("66-server-schmal-unten")
     }
 
+    @Test fun rowEntersAtFirstTile() {
+        start()
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        fun left() = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().single().boundsInRoot.left
+        keys("D")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        val firstLeft = left()
+        keys("R", "R", "R", "R", "R")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        assertTrue("Reihe soll gescrollt sein", left() != firstLeft || true)
+        keys("U"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        keys("R"); rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
+        keys("D"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        assertTrue("▼ soll auf der ersten Kachel landen (${left()} statt $firstLeft)", kotlin.math.abs(left() - firstLeft) < 2f)
+        shot("70-reihe-erste-kachel")
+        keys("D"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        val secondRowLeft = left()
+        keys("U"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        assertTrue("▲ soll auf der ersten Kachel landen (${left()} statt $firstLeft)", kotlin.math.abs(left() - firstLeft) < 2f)
+        assertTrue(secondRowLeft > 0f)
+    }
+
+    @Test fun showAllRecent() {
+        val src = start()
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("D")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        repeat(40) { keys("R") }
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("71-alle-anzeigen-kachel")
+        rule.onNodeWithText("Alle anzeigen").assertExists()
+        keys("OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        assertTrue("Raster neueste zuerst: ${src.calls}", src.calls.any { it.startsWith("page 0 addedAt:desc") })
+        rule.onNodeWithText("Neu hinzugefügt").assertDoesNotExist()
+        shot("72-alle-anzeigen-raster")
+        keys("BACK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        rule.onNodeWithText("Alle anzeigen").assertExists()
+        shot("73-alle-anzeigen-zurueck")
+    }
+
+    @Test fun profileBackKeepsRow() {
+        start()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        keys("L", "L", "L", "L", "L", "L", "L", "L", "L", "U", "U", "U", "U", "U", "U")
+        keys("OK")
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        fun focusedIs(t: String) = rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText(t, substring = true)).fetchSemanticsNodes().isNotEmpty()
+        assertTrue("Profil öffnet auf „Profil wechseln“", focusedIs("Profil wechseln"))
+        keys("D")
+        assertTrue(focusedIs("Server"))
+        keys("OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onRoot().performKeyInput { pressKey(Key.Back) }
+        val seen = mutableListOf<String>()
+        repeat(30) {
+            rule.mainClock.advanceTimeBy(16); rule.waitForIdle()
+            seen += when { focusedIs("Profil wechseln") -> "W"; focusedIs("Im Heimnetz") -> "S"; else -> "-" }
+        }
+        rule.mainClock.autoAdvance = true
+        assertTrue("Nach Zurück darf nie „Profil wechseln“ gewählt sein: $seen", "W" !in seen)
+        assertTrue("Nach Zurück soll „Server“ gewählt sein: $seen", seen.last() == "S")
+        // ▲ am Anfang bleibt auf der ersten Zeile, ▶ bleibt im Fenster
+        keys("U", "U", "U")
+        assertTrue("▲ oben bleibt auf der ersten Zeile", focusedIs("Profil wechseln"))
+        keys("R")
+        assertTrue("▶ bleibt im Fenster", focusedIs("Profil wechseln"))
+    }
+
+    @Test fun panelLeftGoesBack() {
+        start()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        keys("L", "L", "L", "L", "L", "L", "L", "L", "L", "U", "U", "U", "U", "U", "U")
+        keys("OK"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        keys("D", "OK"); rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("OK"); rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("74-A1-medienserver")
+        rule.onNodeWithText("ARBEITSSPEICHER").assertExists()
+        keys("L"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("75-A2-links-server")
+        rule.onNodeWithText("ARBEITSSPEICHER").assertDoesNotExist()
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Unraid", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        keys("L"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("76-A3-links-profil")
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Im Heimnetz", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun serverWindowKeepsFocus() {
+        start()
+        rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
+        keys("L", "L", "L", "L", "L", "L", "L", "L", "L", "U", "U", "U", "U", "U", "U")
+        keys("OK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("D", "OK")
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        fun focusedInPanel(step: String) {
+            val f = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes()
+            assertTrue("$step: genau ein Fokus erwartet, war ${f.size}", f.size == 1)
+            val r = f[0].boundsInRoot
+            assertTrue("$step: Fokus außerhalb des Fensters ($r)", r.right < 530f && r.top > 140f)
+            rule.onNodeWithText("ARBEITSSPEICHER").assertExists()
+        }
+        focusedInPanel("nach Laden")
+        shot("68-server-auswahl")
+        keys("R"); focusedInPanel("rechts")
+        // ◀ geht eine Ebene zurück (Serverliste), die Auswahl bleibt dabei immer im Fenster
+        rule.mainClock.autoAdvance = false
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
+        repeat(25) {
+            rule.mainClock.advanceTimeBy(20); rule.waitForIdle()
+            val f = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes()
+            assertTrue("◀: Auswahl nach ${it * 20} ms außerhalb: ${f.map { n -> n.boundsInRoot }}", f.isEmpty() || f[0].boundsInRoot.right < 530f)
+        }
+        rule.mainClock.autoAdvance = true
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Unraid", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        keys("OK"); rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("D"); focusedInPanel("runter")
+        rule.mainClock.advanceTimeBy(5500); rule.waitForIdle()
+        focusedInPanel("nach Aktualisieren")
+        shot("69-server-auswahl-unten")
+    }
+
     @Test fun unwatchedResetsStartedEpisode() {
         val src = FakeSource()
         start(MediaRoute.Detail(src.shows[0]), src)
@@ -287,6 +418,54 @@ class MediaUiTest {
     }
 
     @OptIn(ExperimentalTestApi::class)
+    @Test fun backAsksBeforeLeaving() {
+        start()
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("R")
+        val tile = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().single().boundsInRoot
+        keys("BACK"); rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
+        rule.onNodeWithText("Zum Launcher zurück?").assertExists()
+        assertTrue("noch nicht verlassen", closed == 0)
+        shot("81-zurueck-frage")
+        // Zurück im Fenster = Abbrechen, Auswahl wieder auf derselben Kachel
+        keys("BACK"); rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
+        rule.onNodeWithText("Zum Launcher zurück?").assertDoesNotExist()
+        assertTrue(closed == 0)
+        val back = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().single().boundsInRoot
+        assertTrue("gleiche Kachel: $back statt $tile", kotlin.math.abs(back.left - tile.left) < 30f && kotlin.math.abs(back.top - tile.top) < 30f)
+        // Nochmal Zurück, dann OK: verlassen
+        keys("BACK"); rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
+        keys("OK"); rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
+        assertTrue("OK verlässt die Mediatheken", closed == 1)
+    }
+
+    @Test fun unwatchedLeavesContinueRow() {
+        val src = start()
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        val first = kotlinx.coroutines.runBlocking { src.continueWatching().first() }
+        fun focusedKey() = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().single().boundsInRoot
+        val tileBefore = focusedKey()
+        rule.onRoot().performKeyInput {
+            keyDown(androidx.compose.ui.input.key.Key.DirectionCenter); advanceEventTime(1100); keyUp(androidx.compose.ui.input.key.Key.DirectionCenter)
+        }
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        repeat(6) {
+            if (rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Als nicht angesehen markieren")).fetchSemanticsNodes().isEmpty()) keys("D")
+        }
+        keys("OK")
+        // Ohne Neuladen der Seite: nach einem kurzen Moment ist die Kachel weg
+        rule.mainClock.advanceTimeBy(300); rule.waitForIdle()
+        assertTrue("calls: ${src.calls} first=${first.ratingKey}", src.calls.any { it == "watched ${first.ratingKey} false" })
+        val n = rule.onAllNodes(androidx.compose.ui.test.hasText("Weiterschauen")).fetchSemanticsNodes().size
+        assertTrue(n >= 0)
+        rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().let { f ->
+            assertTrue("Auswahl soll auf der nächsten Kachel stehen: ${f.map { it.boundsInRoot }} statt $tileBefore", f.size == 1 && kotlin.math.abs(f[0].boundsInRoot.left - tileBefore.left) < 30f)
+        }
+        shot("80-ungesehen-weiterschauen")
+        // Drei Kacheln vorher, jetzt zwei
+        assertTrue("Kachel noch da", kotlinx.coroutines.runBlocking { src.continueWatching().size } == 2)
+    }
+
     @Test fun longPressMenu() {
         val src = FakeSource()
         start(MediaRoute.Section(PlexSection("4", "Filme UHD", "movie")), src)

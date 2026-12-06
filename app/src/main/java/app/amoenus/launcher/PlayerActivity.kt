@@ -553,15 +553,22 @@ class PlayerActivity : ComponentActivity() {
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
                             .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 18.dp)
                     ) {
-                        Column(Modifier.fillMaxWidth().frosted(RoundedCornerShape(24.dp))
+                        // Gleiches Rauchglas wie das Datenfluss-Fenster – der Film scheint durch
+                        Column(Modifier.fillMaxWidth().smokyGlass(RoundedCornerShape(24.dp))
                             .focusProperties { canFocus = menu == Menu.None && suggestQuality == null }.focusGroup()
                             .padding(horizontal = 18.dp, vertical = 10.dp)) {
                             ProgressLine(seekTarget ?: position, duration, seekTarget != null, intro, credits, onSeek = { seekBy(it) })
                             Spacer(Modifier.height(6.dp))
                             Row(Modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
                                 // ▼ unter den Knöpfen: Kapitel-Kacheln einblenden
-                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && s.info.chapters.size > 1 && !chaptersOpen) {
-                                    chaptersOpen = true; touch(); true
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && !chaptersOpen) {
+                                    android.util.Log.i("AmoenusPlayer", "Kapitel von Plex: ${s.info.chapters.size}")
+                                    if (s.info.chapters.size > 1) { chaptersOpen = true; touch(); true }
+                                    else {
+                                        // Ohne Kapitel sagen, warum nichts kommt
+                                        android.widget.Toast.makeText(this@PlayerActivity, tr("Dieser Titel hat keine Kapitel."), android.widget.Toast.LENGTH_SHORT).show()
+                                        touch(); true
+                                    }
                                 } else false
                             }, verticalAlignment = Alignment.CenterVertically) {
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -813,72 +820,6 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Kachel in der Bedienleiste: aktuelle Datenrate vom Server mit kleiner Kurve. OK klappt das Detail auf. */
-    @Composable
-    private fun BandwidthChip(bps: Long?, history: List<Float>, onClick: () -> Unit) {
-        val interaction = remember { MutableInteractionSource() }
-        val focused by interaction.collectIsFocusedAsState()
-        val fg = if (focused) MediaUi.FocusText else Color.White
-        Row(
-            Modifier.height(30.dp).clip(RoundedCornerShape(15.dp))
-                .background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.12f))
-                .border(1.dp, if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.28f), RoundedCornerShape(15.dp))
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Download, null, tint = fg, modifier = Modifier.size(15.dp))
-            Text(" " + mbit(bps), color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            Spacer(Modifier.width(6.dp))
-            Sparkline(history.takeLast(16), fg, null, Modifier.width(26.dp).height(12.dp))
-        }
-    }
-
-    private fun mbit(bps: Long?): String = when {
-        bps == null -> "–"
-        bps >= 10_000_000 -> "%d Mbit/s".format(bps / 1_000_000)
-        bps >= 1_000_000 -> "%.1f Mbit/s".format(I18n.locale, bps / 1_000_000f)
-        else -> "%d kbit/s".format(bps / 1000)
-    }
-
-    @Composable
-    private fun Sparkline(values: List<Float>, color: Color, reference: Float?, modifier: Modifier) {
-        Canvas(modifier) {
-            if (values.size < 2) return@Canvas
-            val max = (values.maxOrNull() ?: 0f).coerceAtLeast(reference ?: 0f).coerceAtLeast(0.5f) * 1.1f
-            val dx = size.width / (values.size - 1)
-            val path = androidx.compose.ui.graphics.Path()
-            values.forEachIndexed { i, v ->
-                val x = i * dx; val y = size.height - size.height * (v / max)
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
-            reference?.let { r ->
-                val y = size.height - size.height * (r / max)
-                drawLine(Color.White.copy(alpha = 0.4f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(),
-                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
-            }
-        }
-    }
-
-    /** Aufgeklapptes Detail: Verlauf, Film-Bitrate (gestrichelt), Puffer, Verbindung. */
-    @Composable
-    private fun BandwidthPanel(history: List<Float>, now: Long?, stream: Long?, buffer: Float?, local: Boolean, transcoded: Boolean, modifier: Modifier) {
-        Column(modifier.width(300.dp).clip(RoundedCornerShape(16.dp))
-            .frosted(RoundedCornerShape(18.dp)).padding(14.dp)) {
-            Text(tr("Datenfluss vom Server"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Sparkline(history, MediaUi.Orange, stream?.let { it / 1_000_000f }, Modifier.fillMaxWidth().height(48.dp))
-            Spacer(Modifier.height(8.dp))
-            @Composable fun line(k: String, v: String) = Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                Text(k, color = MediaUi.Soft, fontSize = 12.sp, modifier = Modifier.weight(1f)); Text(v, color = Color.White, fontSize = 12.sp)
-            }
-            line(tr("Gerade"), mbit(now))
-            line(tr("Film-Bitrate (gestrichelt)"), mbit(stream))
-            line(tr("Puffer"), buffer?.let { "%d s".format(it.toInt()) } ?: "–")
-            line(tr("Verbindung"), (if (local) tr("Lokal") else tr("Fernzugriff")) + " · " + (if (transcoded) tr("Transkodiert") else tr("Original")))
-        }
-    }
-
     private fun time(ms: Long): String {
         val t = ms / 1000; val h = t / 3600; val m = (t % 3600) / 60; val sec = t % 60
         return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
@@ -1054,3 +995,79 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 }
+
+// ================================================================================== Datenfluss (Leiste)
+
+@Composable
+internal fun BandwidthChip(bps: Long?, @Suppress("UNUSED_PARAMETER") history: List<Float>, onClick: () -> Unit) {
+    // Starr: feste Breite (springt nicht, wenn die Zahl länger wird), ohne Verlaufskurve
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val fg = if (focused) MediaUi.FocusText else Color.White
+    Row(
+        Modifier.height(30.dp).width(116.dp)
+            .background(if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.12f), RoundedCornerShape(15.dp))
+            .border(1.dp, if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.28f), RoundedCornerShape(15.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Outlined.Download, null, tint = fg, modifier = Modifier.size(15.dp))
+        Text(" " + mbit(bps), color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+internal fun mbit(bps: Long?): String = when {
+    bps == null -> "–"
+    bps >= 10_000_000 -> "%d Mbit/s".format(bps / 1_000_000)
+    bps >= 1_000_000 -> "%.1f Mbit/s".format(I18n.locale, bps / 1_000_000f)
+    else -> "%d kbit/s".format(bps / 1000)
+}
+
+@Composable
+internal fun Sparkline(values: List<Float>, color: Color, reference: Float?, modifier: Modifier) {
+    Canvas(modifier) {
+        if (values.size < 2) return@Canvas
+        val max = (values.maxOrNull() ?: 0f).coerceAtLeast(reference ?: 0f).coerceAtLeast(0.5f) * 1.1f
+        val dx = size.width / (values.size - 1)
+        val path = androidx.compose.ui.graphics.Path()
+        values.forEachIndexed { i, v ->
+            val x = i * dx; val y = size.height - size.height * (v / max)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
+        reference?.let { r ->
+            val y = size.height - size.height * (r / max)
+            drawLine(Color.White.copy(alpha = 0.4f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(),
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+        }
+    }
+}
+
+/** Aufgeklapptes Detail: Verlauf, Film-Bitrate (gestrichelt), Puffer, Verbindung. */
+@Composable
+internal fun BandwidthPanel(history: List<Float>, now: Long?, stream: Long?, buffer: Float?, local: Boolean, transcoded: Boolean, modifier: Modifier) {
+    // Rauchglas: dunkel und durchscheinend (das Bild bleibt sichtbar), flach – Werte in zwei Spalten
+    val shape = RoundedCornerShape(16.dp)
+    Column(modifier.width(340.dp).smokyGlass(shape)
+        .padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Datenfluss vom Server"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(mbit(now), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(6.dp))
+        Sparkline(history, MediaUi.Orange, stream?.let { it / 1_000_000f }, Modifier.fillMaxWidth().height(28.dp))
+        Spacer(Modifier.height(6.dp))
+        @Composable fun cell(k: String, v: String, m: Modifier) = Column(m) {
+            Text(k, color = MediaUi.Dim, fontSize = 10.sp, maxLines = 1); Text(v, color = Color.White, fontSize = 12.sp, maxLines = 1)
+        }
+        Row {
+            cell(tr("Film-Bitrate (gestrichelt)"), mbit(stream), Modifier.weight(1f))
+            cell(tr("Puffer"), buffer?.let { "%d s".format(it.toInt()) } ?: "–", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(4.dp))
+        cell(tr("Verbindung"), (if (local) tr("Lokal") else tr("Fernzugriff")) + " · " + (if (transcoded) tr("Transkodiert") else tr("Original")), Modifier)
+    }
+}
+
