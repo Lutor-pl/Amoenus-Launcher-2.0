@@ -782,9 +782,11 @@ class PlayerActivity : ComponentActivity() {
             listState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
             delay(60); runCatching { currentFocus.requestFocus() }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(2.dp))
         androidx.compose.foundation.lazy.LazyRow(
             state = listState, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Luft am Rand: das gewählte Kapitel wird 10 % größer und leuchtet – ohne Rand würde das erste links abgeschnitten
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) { onClose(); true } else false
             },
