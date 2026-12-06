@@ -1025,6 +1025,10 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
     var moreOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
     var watchedOverride by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    // Titel, deren Fortschritt mit „Ungesehen“/„Gesehen“ zurückgesetzt wurde (Plex hat ihn gelöscht)
+    var progressCleared by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Nach einer Änderung Reihen (Weiterschauen, Fortsetzen, Mediathek) beim Zurückgehen neu laden
+    fun dropProgressCaches() { env.cache.keys.removeAll { it == "home.tick" || it.endsWith(".tick") || it.startsWith("lib:") } }
     var onWatchlist by remember { mutableStateOf<Boolean?>(null) }
     val isShowPage = start.isShow || start.isSeason || start.isEpisode
 
@@ -1088,7 +1092,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
     }
 
     val watched = current.ratingKey?.let { watchedOverride[it] } ?: current.watched
-    val resumable = (current.viewOffset ?: 0) > 0 && current.progress != null && !watched
+    val resumable = (current.viewOffset ?: 0) > 0 && current.progress != null && !watched && current.ratingKey !in progressCleared
 
     Box(Modifier.fillMaxSize()) {
         // Großes Bild oben rechts: bei Serien das Standbild der gewählten Folge, bei Filmen das Filmbild
@@ -1131,12 +1135,17 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                     if (resumable) GlassChip(tr("Von vorne"), { key?.let { env.actions.play(it, 0) } }, icon = Icons.Outlined.RestartAlt, modifier = Modifier.remembered(mem, "btn/restart"))
                     GlassChip(tr("Gesehen"), {
                         val k = key ?: return@GlassChip
-                        if (!watched) scope.launch { if (env.source.setWatched(k, true)) watchedOverride = watchedOverride + (k to true) }
+                        if (!watched) scope.launch {
+                            if (env.source.setWatched(k, true)) { watchedOverride = watchedOverride + (k to true); progressCleared = progressCleared + k; dropProgressCaches() }
+                        }
                     }, icon = Icons.Outlined.Check, selected = watched, modifier = Modifier.remembered(mem, "btn/watched"))
                     GlassChip(tr("Ungesehen"), {
                         val k = key ?: return@GlassChip
-                        if (watched) scope.launch { if (env.source.setWatched(k, false)) watchedOverride = watchedOverride + (k to false) }
-                    }, icon = Icons.Outlined.VisibilityOff, selected = !watched, modifier = Modifier.remembered(mem, "btn/unwatched"))
+                        // Auch bei angefangenen Titeln: als ungesehen markieren und den Fortschritt auf den Anfang setzen
+                        if (watched || resumable) scope.launch {
+                            if (env.source.setWatched(k, false)) { watchedOverride = watchedOverride + (k to false); progressCleared = progressCleared + k; dropProgressCaches() }
+                        }
+                    }, icon = Icons.Outlined.VisibilityOff, selected = !watched && !resumable, modifier = Modifier.remembered(mem, "btn/unwatched"))
                     if (main.guid != null) GlassChip(tr("Watchlist"), {
                         val on = onWatchlist != true
                         scope.launch {
@@ -1191,7 +1200,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
             onSetWatched = { w ->
                 moreOpen = false
                 val k = current.ratingKey ?: return@MoreDialog
-                scope.launch { if (env.source.setWatched(k, w)) watchedOverride = watchedOverride + (k to w) }
+                scope.launch { if (env.source.setWatched(k, w)) { watchedOverride = watchedOverride + (k to w); progressCleared = progressCleared + k; dropProgressCaches() } }
             })
         if (infoOpen) InfoDialog(current, main, info) { infoOpen = false; runCatching { mem.req("btn/more").requestFocus() } }
     }

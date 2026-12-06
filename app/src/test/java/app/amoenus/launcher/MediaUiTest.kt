@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -267,6 +268,20 @@ class MediaUiTest {
         keys("D")
         rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
         shot("66-server-schmal-unten")
+    }
+
+    @Test fun unwatchedResetsStartedEpisode() {
+        val src = FakeSource()
+        start(MediaRoute.Detail(src.shows[0]), src)
+        rule.waitForIdle(); rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("67a-vorher")
+        rule.onNodeWithText("Fortsetzen").assertExists()
+        rule.onNodeWithText("Ungesehen").performClick()
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        assertTrue("Ungesehen soll an Plex gehen: ${src.calls}", src.calls.any { it.startsWith("watched e") && it.endsWith("_4 false") })
+        rule.onNodeWithText("Fortsetzen").assertDoesNotExist()
+        rule.onNodeWithText("Abspielen").assertExists()
+        shot("67-detail-ungesehen-zurueckgesetzt")
     }
 
     @Test fun showsHero() {

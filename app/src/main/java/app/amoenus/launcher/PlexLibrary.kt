@@ -274,7 +274,10 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
     }
 
     override suspend fun setWatched(ratingKey: String, watched: Boolean): Boolean = io {
-        engine.call("/:/${if (watched) "scrobble" else "unscrobble"}?key=$ratingKey&identifier=com.plexapp.plugins.library", "PUT") in 200..299
+        val ok = engine.call("/:/${if (watched) "scrobble" else "unscrobble"}?key=$ratingKey&identifier=com.plexapp.plugins.library", "PUT") in 200..299
+        // „Ungesehen“: angefangene Stelle zusätzlich auf den Anfang setzen (sonst bleibt der Titel in „Weiterschauen“)
+        if (ok && !watched) engine.call("/:/progress?key=$ratingKey&identifier=com.plexapp.plugins.library&time=0&state=stopped", "PUT")
+        ok
     } ?: false
 
     /** Technik der ersten Datei (Auflösung, HDR, Ton- und Untertitelspuren). */
