@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -183,7 +184,7 @@ class MediaUiTest {
         keys("OK")
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         assertTrue("OK auf Weiterschauen soll sofort weiterspielen: $played", played.any { it.second == -1L })
-        assertTrue("Detailseite mit Fortsetzen fehlt", rule.onAllNodes(androidx.compose.ui.test.hasText("Fortsetzen")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("Detailseite mit Fortsetzen fehlt", rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Fortsetzen")).fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun sectionShows() {
@@ -276,12 +277,12 @@ class MediaUiTest {
         start(MediaRoute.Detail(src.shows[0]), src)
         rule.waitForIdle(); rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         shot("67a-vorher")
-        rule.onNodeWithText("Fortsetzen").assertExists()
-        rule.onNodeWithText("Ungesehen").performClick()
+        rule.onNodeWithContentDescription("Fortsetzen").assertExists()
+        rule.onNodeWithContentDescription("Ungesehen").performClick()
         rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
         assertTrue("Ungesehen soll an Plex gehen: ${src.calls}", src.calls.any { it.startsWith("watched e") && it.endsWith("_4 false") })
-        rule.onNodeWithText("Fortsetzen").assertDoesNotExist()
-        rule.onNodeWithText("Abspielen").assertExists()
+        rule.onNodeWithContentDescription("Fortsetzen").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Abspielen").assertExists()
         shot("67-detail-ungesehen-zurueckgesetzt")
     }
 
@@ -300,7 +301,7 @@ class MediaUiTest {
         assertTrue("Langer Druck soll nicht abspielen: $played", played.isEmpty())
         rule.onNodeWithText("Ansehen").assertExists()
         shot("68-lang-gedrueckt-fenster")
-        keys("D", "D", "D", "OK")
+        keys("D", "D", "D", "D", "OK")
         rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
         shot("69-dateiinfo")
         keys("D", "D", "D", "D", "D", "D")
@@ -444,7 +445,7 @@ class MediaUiTest {
         val src = FakeSource()
         start(MediaRoute.Detail(src.movies[3]), src)
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
-        rule.onNodeWithText("Watchlist").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.onNodeWithContentDescription("Watchlist").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.mainClock.advanceTimeBy(500); rule.waitForIdle()
         shot("16-detail-watchlist")
         assertTrue("nicht hinzugefügt: ${src.calls}", "plex://movie/m3" in src.wl)

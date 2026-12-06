@@ -16,6 +16,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.composed
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.setValue
@@ -124,18 +126,13 @@ fun Modifier.frosted(shape: Shape): Modifier = composed {
         .border(1.5.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.14f))), shape)
 }
 
-/** Ausgewählt wie die Zeilen im Launcher: fast weiß, helle Kante, leicht größer mit weichem Leuchten. */
+/** Ausgewählt wie die Zeilen im Launcher: fast weiß, leicht größer. */
 fun Modifier.glassFocus(focused: Boolean, shape: Shape): Modifier = composed {
+    // Ohne Rahmen und ohne Lichthof – wie die ausgewählte Zeile in den Fenstern des Launchers
     val t by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, androidx.compose.animation.core.tween(150), label = "gf")
     this.graphicsLayer { val sc = 1f + 0.02f * t; scaleX = sc; scaleY = sc }
-        .drawBehind {
-            if (t > 0f) drawRoundRect(Color.White.copy(alpha = 0.18f * t), topLeft = androidx.compose.ui.geometry.Offset(-6.dp.toPx(), -6.dp.toPx()),
-                size = androidx.compose.ui.geometry.Size(size.width + 12.dp.toPx(), size.height + 12.dp.toPx()),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(22.dp.toPx()))
-        }
         .clip(shape)
         .background(Color(0xFFF2F3F5).copy(alpha = 0.95f * t))
-        .border(1.dp, Color.White.copy(alpha = t), shape)
 }
 
 /**
@@ -205,6 +202,10 @@ fun GlassChip(
     selected: Boolean = false,
     height: Dp = 34.dp,
     fontSize: Float = 13f,
+    /** Kreis statt Pille (z. B. Staffelnummer) */
+    round: Boolean = false,
+    /** Beschreibung für Knöpfe ohne Text (Bedienungshilfen, Tests) */
+    description: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -217,8 +218,9 @@ fun GlassChip(
             .background(bg)
             .border(1.dp, if (focused) MediaUi.Focus else Color.White.copy(alpha = 0.28f), RoundedCornerShape(height / 2))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = if (text == null) 0.dp else 14.dp)
-            .then(if (text == null) Modifier.width(height) else Modifier),
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
+            .padding(horizontal = if (text == null || round) 0.dp else 14.dp)
+            .then(if (text == null || round) Modifier.width(height) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

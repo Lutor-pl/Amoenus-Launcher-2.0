@@ -1159,23 +1159,24 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                 // Die Knöpfe dürfen breiter sein als die Textspalte – sonst wird der letzte abgeschnitten (eckig) oder fehlt
                 Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val key = current.ratingKey
-                    GlassChip(if (resumable) tr("Fortsetzen") else tr("Abspielen"), { key?.let { env.actions.play(it, if (resumable) -1 else 0) } },
-                        icon = Icons.Outlined.PlayArrow, modifier = Modifier.remembered(mem, "btn/play"))
-                    if (resumable) GlassChip(tr("Von vorne"), { key?.let { env.actions.play(it, 0) } }, icon = Icons.Outlined.RestartAlt, modifier = Modifier.remembered(mem, "btn/restart"))
-                    GlassChip(tr("Gesehen"), {
+                    // Nur runde Knöpfe wie „⋯“ – die Bedeutung steht in der Beschreibung (Bedienungshilfe)
+                    GlassChip(null, { key?.let { env.actions.play(it, if (resumable) -1 else 0) } },
+                        icon = Icons.Outlined.PlayArrow, description = if (resumable) tr("Fortsetzen") else tr("Abspielen"), modifier = Modifier.remembered(mem, "btn/play"))
+                    if (resumable) GlassChip(null, { key?.let { env.actions.play(it, 0) } }, icon = Icons.Outlined.RestartAlt, description = tr("Von vorne"), modifier = Modifier.remembered(mem, "btn/restart"))
+                    GlassChip(null, {
                         val k = key ?: return@GlassChip
                         if (!watched) scope.launch {
                             if (env.source.setWatched(k, true)) { watchedOverride = watchedOverride + (k to true); progressCleared = progressCleared + k; dropProgressCaches() }
                         }
-                    }, icon = Icons.Outlined.Check, selected = watched, modifier = Modifier.remembered(mem, "btn/watched"))
-                    GlassChip(tr("Ungesehen"), {
+                    }, icon = Icons.Outlined.Check, selected = watched, description = tr("Gesehen"), modifier = Modifier.remembered(mem, "btn/watched"))
+                    GlassChip(null, {
                         val k = key ?: return@GlassChip
                         // Auch bei angefangenen Titeln: als ungesehen markieren und den Fortschritt auf den Anfang setzen
                         if (watched || resumable) scope.launch {
                             if (env.source.setWatched(k, false)) { watchedOverride = watchedOverride + (k to false); progressCleared = progressCleared + k; dropProgressCaches() }
                         }
-                    }, icon = Icons.Outlined.VisibilityOff, selected = !watched && !resumable, modifier = Modifier.remembered(mem, "btn/unwatched"))
-                    if (main.guid != null) GlassChip(tr("Watchlist"), {
+                    }, icon = Icons.Outlined.VisibilityOff, selected = !watched && !resumable, description = tr("Ungesehen"), modifier = Modifier.remembered(mem, "btn/unwatched"))
+                    if (main.guid != null) GlassChip(null, {
                         val on = onWatchlist != true
                         scope.launch {
                             if (!env.source.setWatchlist(main, on)) {
@@ -1189,8 +1190,8 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
                             }
                         }
                     }, icon = if (onWatchlist == true) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, selected = onWatchlist == true,
-                        modifier = Modifier.remembered(mem, "btn/watchlist"))
-                    GlassChip(null, { moreOpen = true }, icon = Icons.Outlined.MoreHoriz, modifier = Modifier.remembered(mem, "btn/more"))
+                        description = tr("Watchlist"), modifier = Modifier.remembered(mem, "btn/watchlist"))
+                    GlassChip(null, { moreOpen = true }, icon = Icons.Outlined.MoreHoriz, description = tr("Mehr"), modifier = Modifier.remembered(mem, "btn/more"))
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -1234,7 +1235,7 @@ private fun DetailPage(start: PlexMediaItem, focusEpisode: String?) {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SeasonBar(seasons: List<PlexMediaItem>, selected: PlexMediaItem?, mem: FocusMemory, onPick: (PlexMediaItem) -> Unit) {
-    val chipW = 112.dp; val gap = 8.dp; val visible = 5
+    val chipW = 34.dp; val gap = 8.dp; val visible = 5
     var hovered by remember { mutableStateOf<PlexMediaItem?>(null) }
     LaunchedEffect(hovered) { val h = hovered ?: return@LaunchedEffect; delay(400); if (h.ratingKey != selected?.ratingKey) onPick(h) }
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -1255,7 +1256,7 @@ private fun SeasonBar(seasons: List<PlexMediaItem>, selected: PlexMediaItem?, me
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
         items(seasons, key = { it.ratingKey ?: it.key }) { s ->
-            GlassChip(s.title, { onPick(s) }, selected = s.ratingKey == selected?.ratingKey,
+            GlassChip((s.index ?: (seasons.indexOf(s) + 1)).toString(), { onPick(s) }, selected = s.ratingKey == selected?.ratingKey, round = true, description = s.title,
                 modifier = Modifier.width(chipW).remembered(mem, "s/${s.ratingKey}").onFocusChanged { if (it.isFocused) hovered = s }
                     // nach der letzten Staffel geht es nicht weiter nach rechts
                     .then(if (s == seasons.last()) Modifier.focusProperties { right = FocusRequester.Cancel } else Modifier))
@@ -1342,10 +1343,14 @@ private fun ItemMenu(item: PlexMediaItem, onClose: () -> Unit, extra: (@Composab
                                 }
                             }
                         }, icon = if (onList == true) androidx.compose.material.icons.Icons.Outlined.BookmarkRemove else androidx.compose.material.icons.Icons.Outlined.BookmarkAdd)
-                    GlassRow(if (fullyWatched) tr("Als nicht angesehen markieren") else tr("Als angesehen markieren"), {
-                        val k = item.ratingKey ?: return@GlassRow
-                        scope.launch { if (env.source.setWatched(k, !fullyWatched)) env.dropProgressCaches(); onClose() }
-                    }, icon = if (fullyWatched) Icons.Outlined.VisibilityOff else androidx.compose.material.icons.Icons.Outlined.CheckCircle)
+                    // Angefangen (Fortschritt bzw. einige Folgen gesehen): beide Möglichkeiten anbieten
+                    val started = if (item.isShow || item.isSeason) (item.viewedLeafCount ?: 0) > 0 else (item.viewOffset ?: 0) > 0
+                    fun mark(w: Boolean) {
+                        val k = item.ratingKey ?: return
+                        scope.launch { if (env.source.setWatched(k, w)) env.dropProgressCaches(); onClose() }
+                    }
+                    if (!fullyWatched) GlassRow(tr("Als angesehen markieren"), { mark(true) }, icon = androidx.compose.material.icons.Icons.Outlined.CheckCircle)
+                    if (fullyWatched || started) GlassRow(tr("Als nicht angesehen markieren"), { mark(false) }, icon = Icons.Outlined.VisibilityOff)
                     if (!item.isShow && !item.isSeason) GlassRow(tr("Dateiinfo"), { showInfo = true }, icon = Icons.Outlined.Info, chevron = true)
                     extra?.invoke(this)
                 }
