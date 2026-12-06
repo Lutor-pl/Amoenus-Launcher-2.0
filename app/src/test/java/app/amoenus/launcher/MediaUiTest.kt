@@ -284,6 +284,28 @@ class MediaUiTest {
         shot("67-detail-ungesehen-zurueckgesetzt")
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun longPressMenu() {
+        val src = FakeSource()
+        start(MediaRoute.Section(PlexSection("4", "Filme UHD", "movie")), src)
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        // OK 2 Sekunden halten
+        rule.onRoot().performKeyInput {
+            keyDown(androidx.compose.ui.input.key.Key.DirectionCenter); advanceEventTime(2100); keyUp(androidx.compose.ui.input.key.Key.DirectionCenter)
+        }
+        rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
+        assertTrue("Langer Druck soll nicht abspielen: $played", played.isEmpty())
+        rule.onNodeWithText("Ansehen").assertExists()
+        shot("68-lang-gedrueckt-fenster")
+        keys("D", "D", "D", "OK")
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("69-dateiinfo")
+        keys("D", "D", "D", "D", "D", "D")
+        shot("69b-dateiinfo-unten")
+    }
+
     @Test fun showsHero() {
         start(MediaRoute.Section(PlexSection("1", "Serien", "show")), FakeSource())
         rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
@@ -340,7 +362,7 @@ class MediaUiTest {
         keys("R", "R", "R", "R")
         keys("OK")
         shot("10-mehr-dialog")
-        keys("OK")
+        keys("D", "D", "D", "OK")
         shot("11-info-dialog")
     }
 
@@ -374,9 +396,9 @@ class MediaUiTest {
         keys("D", "D", "D", "D", "D", "D", "L", "L", "L", "U", "U", "U", "U", "U", "U")
         shot("15-dialog-fokus")
         // Dialog muss noch offen sein und den Fokus halten
-        assertTrue("Dialog zu", rule.onAllNodes(androidx.compose.ui.test.hasText("Infos zur Datei")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("Dialog zu", rule.onAllNodes(androidx.compose.ui.test.hasText("Dateiinfo")).fetchSemanticsNodes().isNotEmpty())
         val focusedInDialog = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().any { n ->
-            n.config.toString().let { it.contains("Infos zur Datei") || it.contains("gesehen") || it.contains("Player") || it.contains("Plex-App") }
+            n.config.toString().let { it.contains("Infos zur Datei") || it.contains("Ansehen") || it.contains("Dateiinfo") || it.contains("Watchlist") || it.contains("gesehen") || it.contains("Player") || it.contains("Plex-App") }
         }
         assertTrue("Fokus hat den Dialog verlassen", focusedInDialog)
     }

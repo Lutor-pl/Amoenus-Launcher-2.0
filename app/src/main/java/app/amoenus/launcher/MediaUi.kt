@@ -16,6 +16,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.composed
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.border
@@ -126,6 +133,34 @@ fun Modifier.glassFocus(focused: Boolean, shape: Shape): Modifier = composed {
         .clip(shape)
         .background(Color(0xFFF2F3F5).copy(alpha = 0.95f * t))
         .border(1.dp, Color.White.copy(alpha = t), shape)
+}
+
+/**
+ * OK kurz drücken = [onClick], OK gedrückt halten ([holdMs]) = [onLong] (z. B. Fenster mit Ansehen, Watchlist, Dateiinfo).
+ * Fängt OK selbst ab, damit nach dem langen Druck nicht zusätzlich der normale Klick ausgelöst wird.
+ */
+fun Modifier.holdOk(onClick: () -> Unit, onLong: (() -> Unit)?, holdMs: Long = 2000): Modifier = if (onLong == null) this else composed {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val job = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val fired = remember { booleanArrayOf(false) }
+    this.onPreviewKeyEvent { e ->
+        if (e.key != Key.DirectionCenter && e.key != Key.Enter && e.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+        val ne = e.nativeKeyEvent
+        val held = ne.eventTime - ne.downTime >= holdMs
+        when (e.type) {
+            KeyEventType.KeyDown -> when {
+                // Gehaltene Taste: das System schickt wiederholte KeyDown – nach [holdMs] das Fenster öffnen
+                held && !fired[0] -> { job[0]?.cancel(); job[0] = null; fired[0] = true; onLong() }
+                job[0] == null && !fired[0] -> job[0] = scope.launch { kotlinx.coroutines.delay(holdMs); if (!fired[0]) { fired[0] = true; onLong() } }
+            }
+            KeyEventType.KeyUp -> {
+                job[0]?.cancel(); job[0] = null
+                if (!fired[0]) { if (held) onLong() else onClick() }
+                fired[0] = false
+            }
+        }
+        true
+    }
 }
 
 /** Fenstertitel wie im Launcher: fett, mit Schatten, darunter eine Trennlinie. */

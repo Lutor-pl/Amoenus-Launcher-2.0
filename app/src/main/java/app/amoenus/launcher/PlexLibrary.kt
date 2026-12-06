@@ -69,6 +69,11 @@ data class PlexMediaInfo(
     val videoStream: PlexStream?,
     val audio: List<PlexStream>,
     val subtitles: List<PlexStream>,
+    /** Datei auf dem Server, Anzahl der Teile, Dauer und Mediathek – für „Dateiinfo“. */
+    val file: String? = null,
+    val parts: Int = 1,
+    val durationMs: Long? = null,
+    val library: String? = null,
 ) {
     val hdr: String? get() {
         val v = videoStream ?: return null
@@ -465,6 +470,9 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
                 bitrate = media.i("bitrate"), size = part?.optLong("size")?.takeIf { it > 0 },
                 videoStream = streams.firstOrNull { it.type == 1 },
                 audio = streams.filter { it.type == 2 }, subtitles = streams.filter { it.type == 3 },
+                file = part?.s("file"), parts = media.optJSONArray("Part")?.length() ?: 1,
+                durationMs = (media.optLong("duration").takeIf { it > 0 } ?: m.optLong("duration")).takeIf { it > 0 },
+                library = m.s("librarySectionTitle"),
             )
         }
 
