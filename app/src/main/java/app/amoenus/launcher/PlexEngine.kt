@@ -74,6 +74,10 @@ data class PlexMediaItem(
     val librarySectionId: String? = null,
     /** Plex-weite Kennung („plex://movie/…“) – für die Watchlist im Plex-Konto. */
     val guid: String? = null,
+    /** Für „Für dich“: Regie, Hauptdarsteller (wie sie Plex in der Liste mitliefert) und zuletzt gesehen. */
+    val directors: List<String> = emptyList(),
+    val actors: List<String> = emptyList(),
+    val lastViewedAt: Long? = null,
 ) {
     val isSeason get() = type == "season"
     /** Gesehen: Film/Folge mindestens einmal ganz, Serie/Staffel alle Folgen. */
@@ -128,6 +132,10 @@ data class PlexMediaItem(
         private fun JSONObject.lng(k: String) = if (has(k) && !isNull(k)) optLong(k) else null
         private fun JSONObject.int(k: String) = if (has(k) && !isNull(k)) optInt(k) else null
 
+        private fun tags(m: JSONObject, k: String): List<String> = (m.opt(k) as? JSONArray)?.let { a ->
+            List(a.length()) { i -> (a.opt(i) as? JSONObject)?.optString("tag").orEmpty() }.filter { it.isNotBlank() }
+        } ?: emptyList()
+
         fun fromJson(m: JSONObject): PlexMediaItem {
             val genres = when (val g = m.opt("Genre") ?: m.opt("genres")) {
                 is JSONArray -> List(g.length()) { i -> (g.opt(i) as? JSONObject)?.optString("tag") ?: g.optString(i) }.filter { it.isNotBlank() }
@@ -152,6 +160,8 @@ data class PlexMediaItem(
                 originallyAvailableAt = m.str("originallyAvailableAt"),
                 librarySectionId = m.str("librarySectionID"),
                 guid = m.str("guid"),
+                directors = tags(m, "Director"), actors = tags(m, "Role").take(5),
+                lastViewedAt = m.lng("lastViewedAt"),
             )
         }
     }
@@ -175,10 +185,25 @@ data class PlexPlayback(
     val chapters: List<PlexChapter> = emptyList(),
     /** Kennung dieser Wiedergabe (X-Plex-Session-Identifier). */
     val session: String = java.util.UUID.randomUUID().toString(),
+    /** Datei von USB oder Netzwerkfreigabe (Play Me) – ganz ohne Plex-Server. */
+    val local: Boolean = false,
 ) {
     /** Unter diesem Schlüssel merkt sich der Player Einstellungen für die ganze Serie bzw. den Film. */
     val titleKey get() = item.grandparentRatingKey ?: ratingKey
 }
+
+/** Wiedergabe einer Datei (USB oder Netzwerkfreigabe) – Spuren und Kapitel liefert der Player selbst. */
+fun localPlayback(url: String, title: String, id: String, resumeMs: Long, subtitle: String? = null) = PlexPlayback(
+    ratingKey = "local:$id",
+    item = PlexMediaItem(key = url, ratingKey = "local:$id", type = "file", title = title, summary = subtitle, year = null, contentRating = null,
+        rating = null, genres = emptyList(), duration = null, viewOffset = resumeMs, addedAt = null, thumb = null, art = null, grandparentTitle = null,
+        grandparentArt = null, grandparentThumb = null, index = null, parentIndex = null, slug = null, grandparentSlug = null),
+    partKey = url, partId = 0, container = null, videoCodec = null, audioCodec = null, resolution = null, bitrate = null,
+    duration = 0, viewOffset = resumeMs,
+    media = PlexMediaInfo(container = null, videoCodec = null, videoResolution = null, width = null, height = null, aspectRatio = null,
+        bitrate = null, size = null, videoStream = null, audio = emptyList(), subtitles = emptyList()),
+    local = true,
+)
 
 /** Plex-Konto bzw. Plex-Home-Benutzer. */
 data class PlexUser(val uuid: String, val title: String, val thumb: String?, val protected: Boolean, val admin: Boolean, val current: Boolean = false)
@@ -210,7 +235,7 @@ class PlexEngine(private val context: Context) {
 
     internal val accessToken get() = serverToken ?: token.orEmpty()
 
-    init { loadCache() }
+    init { loadCache(); Thread({ trimLogos() }, "trim-logos").apply { isDaemon = true }.start() }
 
     // ------------------------------------------------------------------ Einrichtung
 
@@ -267,6 +292,11 @@ class PlexEngine(private val context: Context) {
     }
 
     /** Automatischer Abgleich (nur wenn fällig). „Aktualisieren“ ruft dagegen [refresh] direkt auf – jederzeit erlaubt. */
+    /** Kachel [key] (Film, Folge, Staffel oder Serie) sofort aus „Weiterschauen“ nehmen – bis zum nächsten Abgleich. */
+    fun dropContinue(key: String) {
+        continueWatching = continueWatching.filterNot { it.ratingKey == key || it.parentRatingKey == key || it.grandparentRatingKey == key }
+    }
+
     suspend fun autoRefresh() {
         if (!isDue() || loading) return
         sp.edit().putLong("last_auto_attempt", System.currentTimeMillis()).apply()
@@ -488,6 +518,7 @@ class PlexEngine(private val context: Context) {
 
     /** Nächste Folge (auch über das Staffelende hinaus) oder null. */
     suspend fun nextEpisode(p: PlexPlayback): PlexMediaItem? = withContext(Dispatchers.IO) {
+        if (p.local) return@withContext null
         runCatching {
             val it = p.item
             if (!it.isEpisode) return@runCatching null
@@ -515,7 +546,13 @@ class PlexEngine(private val context: Context) {
     }
 
     /** Datei direkt vom Server (Direct Play) – keine Umwandlung, volle Qualität. */
-    fun directUrl(p: PlexPlayback) = "$serverUrl${p.partKey}?X-Plex-Token=${enc(accessToken)}"
+    fun directUrl(p: PlexPlayback): String = when {
+        p.local -> p.partKey
+        // Online-Extras (Trailer mit Plex Pass) liegen bei Plex selbst, nicht auf dem eigenen Server
+        p.partKey.startsWith("http") -> p.partKey + if (runCatching { URL(p.partKey).host.endsWith(".plex.tv") }.getOrDefault(false))
+            (if ('?' in p.partKey) "&" else "?") + "X-Plex-Token=${enc(accessToken)}" else ""
+        else -> "$serverUrl${p.partKey}?X-Plex-Token=${enc(accessToken)}"
+    }
 
     /**
      * Vom Server umgewandelter HLS-Stream für unterwegs: Bild wird nur umgewandelt, wenn es die
@@ -538,6 +575,7 @@ class PlexEngine(private val context: Context) {
 
     /** Fortschritt an Plex melden (für Weiterschauen auf allen Geräten). state: playing, paused oder stopped. */
     suspend fun reportTimeline(p: PlexPlayback, state: String, timeMs: Long) = withContext(Dispatchers.IO) {
+        if (p.local) return@withContext Unit
         runCatching {
             val c = open("$serverUrl/:/timeline?ratingKey=${p.ratingKey}&key=${enc("/library/metadata/${p.ratingKey}")}" +
                 "&state=$state&time=$timeMs&duration=${p.duration}&identifier=com.plexapp.plugins.library", accessToken, 8_000)
@@ -548,6 +586,7 @@ class PlexEngine(private val context: Context) {
 
     /** Als gesehen markieren. */
     suspend fun scrobble(p: PlexPlayback) = withContext(Dispatchers.IO) {
+        if (p.local) return@withContext Unit
         runCatching {
             call("/:/scrobble?key=${p.ratingKey}&identifier=com.plexapp.plugins.library", "PUT")
         }
@@ -617,6 +656,74 @@ class PlexEngine(private val context: Context) {
     }
 
     fun clearMemory() = memory.evictAll()
+
+    // ------------------------------------------------------------------ Schriftzug-Logos (clearLogo)
+
+    /** Logos gelten für den ganzen Film bzw. die ganze Serie (Folgen und Staffeln nutzen das Logo der Serie). */
+    private fun logoKey(item: PlexMediaItem): String? = when {
+        item.isEpisode -> item.grandparentRatingKey
+        item.isSeason -> item.parentRatingKey
+        else -> item.ratingKey
+    }
+
+    private val logoMemory = object : LruCache<String, Bitmap>(3 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val logoMiss = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val logoDir get() = File(cacheDir, "logos").apply { mkdirs() }
+
+    /** Titel-Logos höchstens 20 MB – die am längsten nicht mehr gebrauchten zuerst löschen. */
+    fun trimLogos() = runCatching {
+        val files = logoDir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return@runCatching
+        var total = files.sumOf { it.length() }
+        for (f in files) { if (total <= 20L * 1024 * 1024) break; total -= f.length(); f.delete() }
+    }
+
+    /** Sofort aus dem Speicher – sonst null (dann zuerst den Titeltext zeigen). */
+    fun cachedLogo(item: PlexMediaItem): Bitmap? = logoKey(item)?.let { logoMemory.get(it) }
+
+    /**
+     * Schriftzug-Logo eines Titels vom eigenen Plex-Server (dieselben Logos wie in der Plex-App). Einmal geladen,
+     * liegt es auf der Box; ohne Logo wird 7 Tage nicht erneut gefragt.
+     */
+    suspend fun logo(item: PlexMediaItem): Bitmap? {
+        val rk = logoKey(item) ?: return null
+        logoMemory.get(rk)?.let { return it }
+        if (rk in logoMiss || !configured) return null
+        return withContext(Dispatchers.IO) {
+            val f = File(logoDir, "$rk.png"); val none = File(logoDir, "$rk.none")
+            if (!f.exists() && none.exists() && System.currentTimeMillis() - none.lastModified() < 7L * 24 * 3600_000) {
+                logoMiss += rk; return@withContext null
+            }
+            if (!f.exists()) runCatching { fetchLogo(rk, f) }.onFailure { android.util.Log.w("AmoenusLogo", "Logo $rk: ${it.message}") }
+            if (!f.exists() || f.length() == 0L) { f.delete(); runCatching { none.writeText("") }; logoMiss += rk; return@withContext null }
+            runCatching { none.delete() }
+            // Auf höchstens 640 px Breite verkleinert laden (reicht für die Anzeige, spart Speicher)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.path, bounds)
+            var sample = 1; while (bounds.outWidth / (sample * 2) >= 640) sample *= 2
+            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        }?.also { logoMemory.put(rk, it) }
+    }
+
+    private fun fetchLogo(rk: String, out: File) {
+        val md = get("/library/metadata/$rk").optJSONObject("MediaContainer")?.optJSONArray("Metadata")?.optJSONObject(0) ?: return
+        val images = md.optJSONArray("Image")
+        val plexLogo = (0 until (images?.length() ?: 0)).mapNotNull { images?.optJSONObject(it) }
+            .firstOrNull { it.optString("type") == "clearLogo" }?.optString("url")?.takeIf { it.isNotBlank() }
+        if (plexLogo != null && download(if (plexLogo.startsWith("http")) plexLogo else "$serverUrl$plexLogo", accessToken, out)) {
+            android.util.Log.i("AmoenusLogo", "Logo vom Plex-Server: ${md.optString("title")}"); return
+        }
+        android.util.Log.i("AmoenusLogo", "Kein Logo auf dem Plex-Server: ${md.optString("title")}")
+    }
+
+    private fun download(url: String, tok: String?, out: File): Boolean {
+        val c = if (tok != null) open(url, tok, 12_000) else (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 15_000 }
+        return try {
+            if (c.responseCode != 200) false
+            else { val tmp = File(out.path + ".tmp"); c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }; tmp.length() > 0 && tmp.renameTo(out) }
+        } finally { c.disconnect() }
+    }
 
     internal fun transcodeUrl(path: String, w: Int, h: Int) =
         "$serverUrl/photo/:/transcode?width=$w&height=$h&minSize=1&upscale=1&url=${URLEncoder.encode(path, "UTF-8")}&X-Plex-Token=${URLEncoder.encode(accessToken, "UTF-8")}"

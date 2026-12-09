@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +66,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -105,6 +108,8 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -145,8 +150,11 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPlexItem: (PlexMediaItem) -> Unit,
     onPlayPlexItem: (PlexMediaItem) -> Unit,
+    onPlayPlexKey: (String) -> Unit = {},
     onRefreshPlex: () -> Unit,
     onOpenMedia: () -> Unit = {},
+    /** Play Me (eigene App) – Kachel nur, wenn sie installiert ist. */
+    onOpenPlayMe: () -> Unit = {},
     onVoiceSearch: () -> Unit = {},
     onOpenInputs: () -> Unit = {},
     reorderPkg: String? = null,
@@ -158,8 +166,9 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val avatarFocus = remember { FocusRequester() }
-    val showBanner = state.showNewOnPlex.on && plex.configured && plex.featured.isNotEmpty()
-    val showContinue = state.showContinueWatching.on && plex.configured && plex.continueWatching.isNotEmpty()
+    // Plex Player ausgeschaltet: auch „Neu bei Plex“ und „Plex Weiterschauen“ verschwinden
+    val showBanner = state.plexPlayerOn.on && state.showNewOnPlex.on && plex.configured && plex.featured.isNotEmpty()
+    val showContinue = state.plexPlayerOn.on && state.showContinueWatching.on && plex.configured && plex.continueWatching.isNotEmpty()
     val showWeather = state.showWeather.on && weather.hasLocation
     // Wie im Plex Launcher: sofort bei jeder Änderung der Einstellungen, danach alle 30 Minuten
     LaunchedEffect(showWeather, weather.settingsKey) {
@@ -233,7 +242,6 @@ fun HomeScreen(
                 Column(Modifier.align(Alignment.BottomCenter)) {
                     Dock(
                         state, dockFocus, onLaunch, onMenu, onOpenAllApps, reorderPkg, onReorderMove, onReorderDone,
-                        showMedia = plex.configured, onOpenMedia = onOpenMedia,
                         upTarget = if (showBanner) bannerFocus else gearFocus,
                         downTarget = if (showContinue) continueFocus else null,
                         leftTarget = gearFocus,
@@ -246,7 +254,7 @@ fun HomeScreen(
                     Modifier.fillMaxWidth().height(pageH).offset { androidx.compose.ui.unit.IntOffset(0, (pageH - shift).roundToPx()) }
                         .onFocusChanged { if (it.hasFocus) page = 1 },
                 ) {
-                    ContinueWatchingPage(plex, onPlayPlexItem, onRefreshPlex, dockFocus, continueFocus, continueRefreshFocus)
+                    ContinueWatchingPage(plex, onPlayPlexItem, onPlayPlexKey, onRefreshPlex, dockFocus, continueFocus, continueRefreshFocus)
                 }
             }
         }
@@ -293,10 +301,10 @@ private fun StatusColumn(
         },
     ) {
         val gap = Modifier.padding(vertical = 3.dp) // 20 % der Symbolbreite
-        StatusButton(Icons.Outlined.Settings, tr("Einstellungen"), onOpenSettings, gap.focusRequester(gearFocus).upTarget(up))
+        StatusButton(MediaGlyph.Gear, tr("Einstellungen"), onOpenSettings, gap.focusRequester(gearFocus).upTarget(up))
         if (state.showNetwork.on) NetworkIndicator(gap)
-        if (state.showVoiceSearch.on) StatusButton(Icons.Outlined.Mic, tr("Sprachsuche"), onVoiceSearch, gap)
-        if (state.showInputs.on) StatusButton(Icons.AutoMirrored.Outlined.Input, tr("Eingänge"), onOpenInputs, gap)
+        if (state.showVoiceSearch.on) StatusButton(MediaGlyph.Mic, tr("Sprachsuche"), onVoiceSearch, gap)
+        if (state.showInputs.on) StatusButton(MediaGlyph.Inputs, tr("Eingänge"), onOpenInputs, gap)
     }
 }
 
@@ -309,7 +317,7 @@ private fun Modifier.upTarget(target: FocusRequester?): Modifier = onPreviewKeyE
 
 /** Symbol der Statusleiste (30 % kleiner). */
 @Composable
-private fun StatusButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun StatusButton(icon: MediaGlyph, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(CircleShape),
@@ -325,7 +333,8 @@ private fun StatusButton(icon: ImageVector, label: String, onClick: () -> Unit, 
         modifier = modifier.size(30.dp),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(15.dp))
+            // Weißer Umriss, kleiner oranger Akzent – wie die Symbole der Mediatheken
+            MediaIcon(icon, androidx.tv.material3.LocalContentColor.current, Modifier.size(16.dp).semantics { contentDescription = label })
         }
     }
 }
@@ -337,9 +346,9 @@ private fun NetworkIndicator(modifier: Modifier = Modifier) {
     val kind by produceState(networkKind(context)) {
         while (true) { value = networkKind(context); delay(10_000) }
     }
-    val icon = when (kind) { 1 -> Icons.Filled.Wifi; 2 -> Icons.Filled.SettingsEthernet; else -> Icons.Filled.WifiOff }
+    val icon = when (kind) { 1 -> MediaGlyph.Wifi; 2 -> MediaGlyph.Ethernet; else -> MediaGlyph.WifiOff }
     Box(modifier.size(30.dp), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(14.dp))
+        MediaIcon(icon, Color.White.copy(alpha = 0.9f), Modifier.size(15.dp))
     }
 }
 
@@ -393,7 +402,14 @@ private fun WeatherDayView(d: WeatherDay, imperial: Boolean) {
             Icon(weatherIcon(d.condition), contentDescription = null, tint = PlexSoftWhite, modifier = Modifier.size(24.dp * WX))
             Text(if (d.now != null) t(d.now) else t(d.max), fontSize = 27.sp * WX, fontWeight = FontWeight.Bold, color = PlexSoftWhite, style = TextStyle(shadow = PlexShadow), modifier = Modifier.padding(start = 6.dp * WX))
         }
-        Text("${tr(d.condition.title)} · ${t(d.max)} / ${t(d.min)}", fontSize = 11.sp * WX, color = PlexSoftWhite.copy(alpha = 0.85f), style = TextStyle(shadow = PlexShadow))
+        // Höchst- und Tiefstwert als kleiner oranger Akzent (wie die Symbole der Statusleiste)
+        val accent = androidx.compose.ui.text.SpanStyle(color = MediaUi.Orange, fontWeight = FontWeight.Bold)
+        Text(androidx.compose.ui.text.buildAnnotatedString {
+            append("${tr(d.condition.title)} · ")
+            pushStyle(accent); append(t(d.max)); pop()
+            append(" / ")
+            pushStyle(accent); append(t(d.min)); pop()
+        }, fontSize = 11.sp * WX, color = PlexSoftWhite.copy(alpha = 0.85f), style = TextStyle(shadow = PlexShadow))
     }
 }
 
@@ -440,7 +456,7 @@ fun PlexMetaLine(item: PlexMediaItem, showRemaining: Boolean = false, showGenres
         item.durationMinutes?.let { Text(formatMinutes(it), style = style) }
         item.rating?.let { Text("★ " + String.format(I18n.locale, "%.1f", it), style = style) }
         if (showRemaining) item.remainingMinutes?.let { Text(tr("noch %s").format(formatMinutes(it)), style = style) }
-        if (showGenres && item.genres.isNotEmpty()) Text(item.genres.take(2).joinToString(" · "), style = style, maxLines = 1)
+        if (showGenres && item.genres.isNotEmpty()) Text(item.genres.take(2).joinToString(" · ") { GenreNames.of(it) }, style = style, maxLines = 1)
     }
 }
 
@@ -457,7 +473,12 @@ private fun PlexRefreshRow(plex: PlexEngine, onRefresh: () -> Unit, modifier: Mo
         // Bleibt fokussierbar (sonst springt der Fokus aufs Banner und OK öffnet Plex); während des Abgleichs wirkungslos
         GlassButton(if (plex.loading) tr("Aktualisiere …") else tr("Aktualisieren"), { if (!plex.loading) onRefresh() }, icon = Icons.Filled.Refresh, styled = true)
         plex.lastUpdated?.let {
-            Text(tr("Zuletzt aktualisiert: ") + android.text.format.DateFormat.getTimeFormat(context).format(Date(it)),
+            // Nur die Uhrzeit als kleiner oranger Akzent
+            Text(androidx.compose.ui.text.buildAnnotatedString {
+                append(tr("Zuletzt aktualisiert: "))
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = MediaUi.Orange, fontWeight = FontWeight.Bold))
+                append(android.text.format.DateFormat.getTimeFormat(context).format(Date(it))); pop()
+            },
                 style = plexStyle(10f, color = PlexSoftWhite.copy(alpha = 0.9f)), modifier = Modifier.padding(start = 12.dp))
         }
     }
@@ -545,7 +566,9 @@ private fun NewOnPlexBanner(
                 AnimatedContent(targetState = item, transitionSpec = { fadeIn(tween(450)) togetherWith fadeOut(tween(450)) }, label = "text") { it ->
                     Column(Modifier.fillMaxWidth(0.5f)) {
                         PlexKicker(if (it.isMovie) tr("NEU BEI PLEX · FILM") else tr("NEU BEI PLEX · SERIE"))
-                        Text(it.displayTitle, style = plexStyle(30f, FontWeight.ExtraBold, color = PlexSoftWhite, line = 1.05f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp))
+                        LogoTitle(it.ratingKey, it.displayTitle, plex.cachedLogo(it), { plex.logo(it) }, modifier = Modifier.padding(top = 12.dp)) {
+                            Text(it.displayTitle, style = plexStyle(30f, FontWeight.ExtraBold, color = PlexSoftWhite, line = 1.05f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                         Box(Modifier.padding(top = 8.dp)) { PlexMetaLine(it, showGenres = true) }
                         it.summary?.takeIf { s -> s.isNotBlank() }?.let { s ->
                             Text(s, style = plexStyle(12f, color = PlexSummaryGrey, line = 1.45f).copy(shadow = PlexSummaryShadow), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
@@ -584,9 +607,24 @@ private fun NewOnPlexBanner(
 
 @Composable
 private fun ContinueWatchingPage(
-    plex: PlexEngine, onOpen: (PlexMediaItem) -> Unit, onRefresh: () -> Unit,
+    plex: PlexEngine, onOpen: (PlexMediaItem) -> Unit, onPlayKey: (String) -> Unit, onRefresh: () -> Unit,
     dockFocus: FocusRequester, firstCard: FocusRequester, refreshFocus: FocusRequester,
 ) {
+    // Langes OK (1 s) auf einer Kachel: dasselbe Fenster wie in den Mediatheken
+    var menu by remember { mutableStateOf<Pair<PlexMediaItem, FocusRequester?>?>(null) }
+    val scope = rememberCoroutineScope()
+    // Gesehen/ungesehen markiert: Kachel sofort raus, Auswahl auf die erste Kachel, dann neu von Plex laden
+    LaunchedEffect(ProgressBus.tick) {
+        if (ProgressBus.tick == 0) return@LaunchedEffect
+        val k = ProgressBus.lastKey ?: return@LaunchedEffect
+        val gone = plex.continueWatching.any { it.ratingKey == k || it.grandparentRatingKey == k || it.parentRatingKey == k }
+        if (gone) {
+            plex.dropContinue(k)
+            delay(60)
+            runCatching { if (plex.continueWatching.isNotEmpty()) firstCard.requestFocus() else refreshFocus.requestFocus() }
+        }
+        scope.launch { plex.refresh() }
+    }
     val items = plex.continueWatching
     var focusedItem by remember(items) { mutableStateOf(items.firstOrNull()) }
     val item = focusedItem ?: return
@@ -599,7 +637,9 @@ private fun ContinueWatchingPage(
             AnimatedContent(targetState = item, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "info") { it ->
                 Column {
                     PlexKicker(if (it.isEpisode) tr("WEITERSCHAUEN · FOLGE") else tr("WEITERSCHAUEN · FILM"))
-                    Text(it.displayTitle, style = plexStyle(30f, FontWeight.ExtraBold, color = PlexSoftWhite, line = 1.05f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp))
+                    LogoTitle(it.ratingKey, it.displayTitle, plex.cachedLogo(it), { plex.logo(it) }, modifier = Modifier.padding(top = 12.dp)) {
+                        Text(it.displayTitle, style = plexStyle(30f, FontWeight.ExtraBold, color = PlexSoftWhite, line = 1.05f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                     Box(Modifier.padding(top = 8.dp)) { PlexMetaLine(it) }
                     it.summary?.takeIf { s -> s.isNotBlank() }?.let { s ->
                         Text(s, style = plexStyle(12f, color = PlexSummaryGrey, line = 1.45f).copy(shadow = PlexSummaryShadow), maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
@@ -631,16 +671,22 @@ private fun ContinueWatchingPage(
                     val edgeKeys = Modifier.onPreviewKeyEvent { e ->
                         (e.key == Key.DirectionLeft && i == 0) || (e.key == Key.DirectionRight && i == items.lastIndex)
                     }
-                    ContinueCard(plex, it, onFocus = { focusedItem = it }, onOpen = { onOpen(it) },
+                    ContinueCard(plex, it, onFocus = { focusedItem = it }, onOpen = { onOpen(it) }, onLong = { from -> menu = it to from },
                         modifier = (if (i == 0) Modifier.focusRequester(firstCard) else Modifier).then(edgeKeys))
                 }
             }
+        }
+        menu?.let { (m, from) ->
+            LauncherItemMenu(plex, m, play = onPlayKey, onClose = {
+                menu = null
+                scope.launch { delay(60); runCatching { (from ?: firstCard).requestFocus() } }
+            })
         }
     }
 }
 
 @Composable
-private fun ContinueCard(plex: PlexEngine, item: PlexMediaItem, onFocus: () -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+private fun ContinueCard(plex: PlexEngine, item: PlexMediaItem, onFocus: () -> Unit, onOpen: () -> Unit, onLong: (FocusRequester) -> Unit, modifier: Modifier = Modifier) {
     val enabled = LocalArtworkEnabled.current
     val bmp by produceState(if (enabled) plex.cachedImage(item.landscapeImage, false) else null, item.landscapeImage, enabled) {
         value = if (enabled) plex.image(item.landscapeImage, false) else null
@@ -650,7 +696,7 @@ private fun ContinueCard(plex: PlexEngine, item: PlexMediaItem, onFocus: () -> U
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     LaunchedEffect(focused) { if (focused) onFocus() }
-    DockTile(onOpen, interaction, modifier.width(232.dp).aspectRatio(16f / 9f)) {
+    DockTile(onOpen, interaction, modifier.width(232.dp).aspectRatio(16f / 9f), onLong = onLong) {
         bmp?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
 }
@@ -683,8 +729,6 @@ private fun Dock(
     upTarget: FocusRequester,
     downTarget: FocusRequester?,
     leftTarget: FocusRequester,
-    showMedia: Boolean = false,
-    onOpenMedia: () -> Unit = {},
 ) {
     val favorites = state.favoriteApps()
     // ◀ auf der ersten Kachel führt gezielt zu den Einstellungen (Statusleiste), nicht zur Seite „Weiterschauen“;
@@ -696,7 +740,7 @@ private fun Dock(
     }
     val rightEdge = Modifier.onPreviewKeyEvent { e -> reorderPkg == null && e.key == Key.DirectionRight }
     val slots = state.dockSlots
-    val requesters = remember(slots) { List(slots) { FocusRequester() } }
+    val requesters = remember(slots, favorites.size) { List(maxOf(slots, favorites.size)) { FocusRequester() } }
     LaunchedEffect(reorderPkg, favorites) {
         val i = favorites.indexOfFirst { it.packageName == reorderPkg }
         if (i >= 0) runCatching { requesters[i].requestFocus() }
@@ -713,7 +757,8 @@ private fun Dock(
         // Kachelbreite nach der eingestellten Anzahl, damit die Leiste beim Hinzufügen nur wächst
         val gap = if (slots >= 7) 12.dp else 16.dp
         // + „Alle Apps“ und, mit Plex, die feste Kachel „Mediatheken“ ganz links
-        val tiles = slots + 1 + (if (showMedia) 1 else 0)
+        // + „Alle Apps“ und Plex Player / Play Me (zählen nicht zu den Plätzen)
+        val tiles = slots + 1 + favorites.count { isBuiltinPlayer(it.packageName) }
         val tileWidth = ((maxWidth - DockPadH * 2 - gap * (tiles - 1)) / tiles).coerceAtMost(150.dp)
         // Festes Design der Leiste (unabhängig von „Darstellung“): halbdunkles Glas, 40 % Deckkraft,
         // ohne Rahmen und Schatten, zu allen Seiten weich in das Hintergrundbild auslaufend.
@@ -744,24 +789,17 @@ private fun Dock(
                     true
                 },
         ) {
-            if (showMedia) {
-                // Feste erste Kachel: öffnet die Mediatheken (eigene Plex-Oberfläche); nicht verschiebbar
-                // Startfokus bleibt auf der ersten App wie bisher; ◀ dort führt zu dieser Kachel
-                DockTile(onClick = onOpenMedia, modifier = Modifier.width(tileWidth).let { if (favorites.isEmpty()) it.focusRequester(firstFocus) else it }.then(leftEdge)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(if (tileWidth < 100.dp) 20.dp else 24.dp))
-                        if (tileWidth >= 100.dp) Text(tr("Mediatheken"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-                    }
-                }
-            }
             favorites.forEachIndexed { slot, app ->
-                val tile = Modifier.width(tileWidth).focusRequester(requesters[slot]).let { if (slot == 0) it.focusRequester(firstFocus).then(if (showMedia) Modifier else leftEdge) else it }
-                AppCard(
-                    app = app, onClick = { onLaunch(app) }, onMenu = { onMenu(app) },
-                    modifier = if (app.packageName == reorderPkg) tile.border(4.dp, Color.White, TileShape) else tile,
-                )
+                val tile = Modifier.width(tileWidth).focusRequester(requesters[slot]).let { if (slot == 0) it.focusRequester(firstFocus).then(leftEdge) else it }
+                val mod = if (app.packageName == reorderPkg) tile.border(4.dp, Color.White, TileShape) else tile
+                // Plex Player und Play Me: durchscheinende Glas-Kachel mit eigenem Symbol (verschiebbar wie jede App)
+                // (bei „Monochrome Apps“ wie die anderen Apps: weiße Kachel mit schwarzem Umriss); nur Symbol, kein Schriftzug
+                if (isBuiltinPlayer(app.packageName) && !LocalLook.current.monochrome) DockTile(onClick = { onLaunch(app) }, modifier = mod, onLong = { onMenu(app) },
+                    solid = app.packageName == PLAY_ME_PACKAGE) {
+                    MediaIcon(playerGlyph(app.packageName), Color.White, Modifier.fillMaxHeight(0.7f).aspectRatio(1f))
+                } else AppCard(app = app, onClick = { onLaunch(app) }, onMenu = { onMenu(app) }, modifier = mod)
             }
-            val allMod = Modifier.width(tileWidth).focusRequester(allAppsFocus).let { if (favorites.isEmpty() && !showMedia) it.focusRequester(firstFocus).then(leftEdge) else it }.then(rightEdge)
+            val allMod = Modifier.width(tileWidth).focusRequester(allAppsFocus).let { if (favorites.isEmpty()) it.focusRequester(firstFocus).then(leftEdge) else it }.then(rightEdge)
             DockTile(onClick = onOpenAllApps, modifier = allMod) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     AppsGridIcon(if (tileWidth < 100.dp) 20.dp else 24.dp)
@@ -777,24 +815,53 @@ private fun Dock(
 private val DockPadH = 44.dp
 
 @Composable
-private fun DockTile(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun DockTile(onClick: () -> Unit, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null, solid: Boolean = false, content: @Composable () -> Unit) {
     val look = LocalLook.current
     var focused by remember { mutableStateOf(false) }
     Card(
         onClick = onClick,
-        modifier = modifier.aspectRatio(16f / 9f).onFocusChanged { focused = it.isFocused }.okKeys(onClick, onClick),
+        onLongClick = onLong,
+        modifier = modifier.aspectRatio(16f / 9f).onFocusChanged { focused = it.isFocused }.okKeys(onClick, onLong ?: onClick),
         shape = CardDefaults.shape(TileShape),
-        colors = CardDefaults.colors(containerColor = Color.White.copy(alpha = 0.12f)),
+        // Play Me: fester Hintergrund wie die HBO-Max-Kachel; Plex Player bleibt in der Favoritenleiste Glas
+        colors = CardDefaults.colors(containerColor = if (solid) PlayerTileEdge else Color.White.copy(alpha = 0.12f)),
         scale = CardDefaults.scale(focusedScale = if (look.waterdropApps) 1.13f else 1.1f),
         border = CardDefaults.border(
-            border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)), shape = TileShape),
+            border = if (solid) Border.None else Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)), shape = TileShape),
             focusedBorder = Border.None,
         ),
         glow = CardDefaults.glow(focusedGlow = Glow(Glass.Glow.copy(alpha = 0.85f), 18.dp)),
     ) {
-        Box(Modifier.fillMaxSize().waterdrop(look.waterdropApps && focused, TileShape, 1.54f), contentAlignment = Alignment.Center) { content() }
+        Box(Modifier.fillMaxSize().then(if (solid) Modifier.playerTileBackground() else Modifier)
+            .waterdrop(look.waterdropApps && focused, TileShape, 1.54f), contentAlignment = Alignment.Center) { content() }
     }
 }
+
+/** Symbol und Name der Glas-Kacheln für Plex Player und Play Me. */
+fun playerGlyph(pkg: String) = if (pkg == PLEX_PLAYER_PKG) MediaGlyph.PlexPlayer else MediaGlyph.PlayFolder
+fun playerLabel(pkg: String) = if (pkg == PLEX_PLAYER_PKG) "Amoenus Kino" else "Play Me"
+
+/** Hintergrund der Kacheln Plex Player und Play Me – wie die HBO-Max-Kachel (am TV gemessen):
+ *  ovaler Verlauf über die ganze Kachel, in der Mitte deutlich heller, außen fast schwarz. */
+val PlayerTileEdge = Color(0xFF080B16)
+fun Modifier.playerTileBackground(): Modifier = drawBehind {
+    val r = size.width / 2f
+    val brush = androidx.compose.ui.graphics.Brush.radialGradient(
+        0f to Color(0xFF2E3A48), 0.45f to Color(0xFF1E2833), 1f to PlayerTileEdge,
+        center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f), radius = r)
+    // Kreis über die volle Breite, senkrecht gestaucht → Oval wie bei HBO Max
+    drawRect(PlayerTileEdge)
+    scale(scaleX = 1f, scaleY = (size.height / size.width) * 1.25f, pivot = center) {
+        drawCircle(brush, radius = r, center = center)
+    }
+}
+
+/** Paket der App „Play Me“. */
+const val PLAY_ME_PACKAGE = "app.amoenus.playme"
+
+/** Für Vorschauen: dieselbe Kachel wie in der Favoritenleiste. */
+@Composable
+internal fun LauncherDockTile(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) = DockTile(onClick, modifier, content = content)
 
 @Suppress("DEPRECATION")
 private fun networkKind(context: android.content.Context): Int {

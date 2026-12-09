@@ -71,7 +71,7 @@
 ### System
 - **Languages:** German, English, Polish, Italian, French, Spanish
 - Quick access to the TV settings
-- **Info page** (Settings → Info): what Amoenus can do, plus an optional **tip** via PayPal QR code (5 €, 10 €, 20 € or a custom amount). Tips are voluntary and don't unlock any extra features – Amoenus is free and stays free.
+- **Info page** (Settings → Info): what Amoenus can do. Amoenus is free and stays free.
 - **Home button:** a dedicated accessibility service "Amoenus Home button" for devices without a launcher picker
 - Lightweight: the launcher itself is small; the APK (about 25 MB) is almost entirely the player core. Images are released 30 s after the launcher goes to the background; own photos are scaled down to 1920 × 1080 on import
 

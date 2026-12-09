@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
         repo = AppRepository(this)
         state = LauncherState(LauncherPrefs(this))
         I18n.init(this)
+        // Play Me (eigene App) bekommt die Sprache des Launchers – jetzt und bei jeder Änderung
+        val tellPlayMe: (String) -> Unit = { code ->
+            runCatching { sendBroadcast(Intent("app.amoenus.playme.SET_LANGUAGE").setPackage(PLAY_ME_PACKAGE).putExtra("amoenus.lang", code)) }
+        }
+        I18n.onChosen = tellPlayMe; tellPlayMe(I18n.lang)
         plex = PlexEngine(this)
         weather = WeatherController(this)
         wallpapers = Wallpapers(this)
@@ -93,7 +98,13 @@ class MainActivity : ComponentActivity() {
 
         val memoryClassMb = (getSystemService(ACTIVITY_SERVICE) as ActivityManager).memoryClass
         cache = ArtworkCache(minOf(memoryClassMb * 1024 * 1024 / 8, 16 * 1024 * 1024))
-        val source = ArtworkSource(repo, cache)
+        val disk = DiskArtwork(this)
+        val source = ArtworkSource(repo, cache, disk)
+        // Kaltstart (z. B. nachdem das System den Launcher im Hintergrund beendet hat): Bilder der Leiste sofort aus den Dateien
+        runCatching {
+            val prefix = if (state.look().monochrome) "mono:" else ""
+            state.favoriteApps().forEach { a -> disk.load(prefix + a.packageName, a.packageName)?.let { cache.put(prefix + a.packageName, it) } }
+        }
 
         ContextCompat.registerReceiver(
             this,
@@ -117,7 +128,10 @@ class MainActivity : ComponentActivity() {
                     LocalArtworkEnabled provides artworkEnabled.value,
                     LocalArtworkSource provides source,
                 ) {
+                    // Plex verbunden? Erst dann gibt es den Plex Player als Kachel
+                    LaunchedEffect(plex.configured) { state.plexConfigured = plex.configured }
                     LaunchedEffect(state.refreshTick) {
+                        state.plexConfigured = plex.configured
                         state.onAppsLoaded(withContext(Dispatchers.IO) { repo.loadApps() })
                     }
 
@@ -203,7 +217,14 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = { panel = Panel.Settings },
                             onOpenPlexItem = ::playPlexItem,
                             onPlayPlexItem = ::resumePlexItem,
+                            onPlayPlexKey = ::playPlexKey,
                             onOpenMedia = { safeStart(Intent(this@MainActivity, MediaActivity::class.java)) },
+                            // Play Me bekommt Sprache und Hintergrund mit, damit sie aussieht wie der Launcher
+                            onOpenPlayMe = {
+                                safeStart(Intent().setClassName(PLAY_ME_PACKAGE, "app.amoenus.launcher.PlayMeActivity")
+                                    .putExtra("amoenus.lang", I18n.lang)
+                                    .putExtra("amoenus.background", Backgrounds.getOrNull(state.background)?.name))
+                            },
                             onRefreshPlex = { scope.launch { plex.refresh() } },
                             onVoiceSearch = ::voiceSearch,
                             onOpenInputs = { panel = Panel.Inputs },
@@ -223,7 +244,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Panel.Language -> LanguagePanel()
                             Panel.Interface -> InterfacePanel(state) { panel = it }
-                            Panel.InterfaceApps -> InterfaceAppsPanel { panel = it }
+                            Panel.InterfaceApps -> InterfaceAppsPanel(state, plex, onConnectFor = { plexToggle = it; panel = Panel.PlexConnect }, onOpen = { panel = it })
                             Panel.PlexChannels -> PlexChannelsPanel(state, plex, onConnectFor = { plexToggle = it; panel = Panel.PlexConnect }, onOpen = { panel = it })
                             Panel.PlayerApps -> PlayerAppsPanel()
                             Panel.AppsDesign -> AppsDesignPanel(state)
@@ -362,7 +383,7 @@ class MainActivity : ComponentActivity() {
         super.onTrimMemory(level)
         // Das System braucht Speicher: Bilder sofort freigeben, wenn wir nicht sichtbar sind.
         @Suppress("DEPRECATION")
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && !isVisibleToUser()) freeArtwork()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && !isVisibleToUser()) freeArtwork(keepIcons = level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }
 
     override fun onDestroy() {
@@ -374,9 +395,11 @@ class MainActivity : ComponentActivity() {
 
     private fun isVisibleToUser() = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
 
-    private fun freeArtwork() {
+    private fun freeArtwork(keepIcons: Boolean = true) {
         artworkEnabled.value = false // Kacheln lassen ihre Bitmaps los
-        cache.clear()                // Cache gibt seine Referenzen frei
+        // App-Bilder der Favoritenleiste (höchstens 16 MB) bleiben im Speicher, damit die Leiste beim Zurückkommen
+        // sofort fertig dasteht und nicht sichtbar neu lädt; nur bei echter Speichernot auch sie freigeben
+        if (!keepIcons) cache.clear()
         plex.clearMemory()           // Plex-Bilder ebenso (liegen weiter auf der Box)
         wallpapers.clearThumbs()     // Vorschaubilder eigener Hintergründe
         Profiles.clearAvatarCache()  // Profilbilder
@@ -391,7 +414,16 @@ class MainActivity : ComponentActivity() {
         handler.postDelayed({ Runtime.getRuntime().gc() }, 500)
     }
 
-    private fun launch(app: AppEntry) = safeStart(repo.launchIntent(app))
+    private fun launch(app: AppEntry) {
+        when (app.packageName) {
+            // Plex Player ist keine eigene App: die Mediatheken öffnen
+            PLEX_PLAYER_PKG -> safeStart(Intent(this, MediaActivity::class.java))
+            // Play Me bekommt die Sprache des Launchers mit
+            PLAY_ME_PACKAGE -> safeStart(Intent().setClassName(PLAY_ME_PACKAGE, "app.amoenus.launcher.PlayMeActivity")
+                .putExtra("amoenus.lang", I18n.lang).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            else -> safeStart(repo.launchIntent(app))
+        }
+    }
 
     /** Zum Durchsuchen von TV-Speicher und USB-Stick braucht es die Leseberechtigung. */
     private fun withStoragePermission(then: () -> Unit) {
@@ -440,6 +472,12 @@ class MainActivity : ComponentActivity() {
      * OK auf „Weiterschauen“ (Seite 2): sofort an der gemerkten Stelle weiterspielen. Nach Stopp oder Zurück geht
      * es zur Detailseite in den Mediatheken. Ist eine andere Player-App eingestellt, gilt deren Weg.
      */
+    /** „Ansehen“ im Fenster nach langem OK auf „Weiterschauen“: wie OK auf die Kachel. */
+    private fun playPlexKey(key: String) {
+        val item = plex.continueWatching.firstOrNull { it.ratingKey == key }
+        if (item != null) resumePlexItem(item) else PlayerActivity.start(this, key, -1, toDetail = true)
+    }
+
     private fun resumePlexItem(item: PlexMediaItem) {
         val key = item.ratingKey
         when {

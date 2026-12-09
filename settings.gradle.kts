@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "amoenus-launcher"
-include(":app")
+include(":app", ":playme")

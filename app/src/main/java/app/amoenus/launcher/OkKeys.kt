@@ -23,6 +23,13 @@ import androidx.compose.runtime.getValue
 private const val LONG_PRESS_MS = 1_000L
 
 /**
+ * Nach einem langen OK-Druck: das weiter gehaltene OK (Wiederholungen und Loslassen) gehört noch zu diesem Druck.
+ * Die Activity verschluckt es, bis OK losgelassen wird – sonst löst es im gerade geöffneten Fenster
+ * oder auf der Kachel dahinter gleich den nächsten Druck aus.
+ */
+object OkGuard { @Volatile var holding = false }
+
+/**
  * Kurzer und langer OK-Druck, selbst gemessen.
  *
  * Fernbedienungen schicken beim Halten nicht immer Tasten-Wiederholungen, deshalb verlassen wir uns
@@ -53,6 +60,7 @@ fun Modifier.okKeys(onClick: () -> Unit, onLongClick: (() -> Unit)?): Modifier =
                     timer = scope.launch {
                         delay(LONG_PRESS_MS)
                         fired = true
+                        OkGuard.holding = true
                         long()
                     }
                 }

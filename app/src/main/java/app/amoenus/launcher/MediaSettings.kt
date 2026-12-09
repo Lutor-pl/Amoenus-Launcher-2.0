@@ -134,9 +134,9 @@ private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = nu
             .onPreviewKeyEvent { e -> panelArrows(e, inside, back) }
             .trapFocus()) {
             FrostTitle(title, Modifier.focusProperties { canFocus = !settled }.focusRequester(header)
-                .onFocusChanged { headerFocused = it.isFocused }.focusable()) {
+                .onFocusChanged { headerFocused = it.isFocused }.focusable(), leading = {
                 Icon(Icons.Outlined.ChevronLeft, null, tint = MediaUi.Dim, modifier = Modifier.size(18.dp))
-            }
+            })
             subtitle?.let { Text(it, color = Glass.TextDim, fontSize = Glass.RowSub, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
             androidx.compose.runtime.CompositionLocalProvider(LocalRestoreRow provides restore) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp)) { content(first) }
@@ -416,7 +416,7 @@ private fun AudioOutputPage() {
     var sel by remember { mutableStateOf(PlayerSettings.audioOutput(ctx)) }
     val found = remember { PlayerSettings.availableOutputs(ctx) }
     SetPage(tr("Ausgang"), tr("Gilt für den Android-Player; mpv nutzt den Ausgang des Fernsehers")) { first ->
-        listOf("auto" to tr("Automatisch (wie der Fernseher)"), "hdmi" to "HDMI (ARC/eARC)", "optical" to tr("Optisch (S/PDIF)")).forEach { (k, label) ->
+        listOf("auto" to tr("Automatisch (wie TV)"), "hdmi" to "HDMI (ARC/eARC)", "optical" to tr("Optisch (S/PDIF)")).forEach { (k, label) ->
             val available = k == "auto" || k in found
             item {
                 SetRow(label, { if (available) { sel = k; PlayerSettings.setAudioOutput(ctx, k) } },

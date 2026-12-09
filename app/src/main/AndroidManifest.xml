@@ -19,6 +19,12 @@
 
     <!-- Paket-Sichtbarkeit ab Android 11: nur startbare Apps, kein QUERY_ALL_PACKAGES nötig -->
     <queries>
+        <package android:name="app.amoenus.playme" />
+        <!-- Trailer: YouTube-App (Android TV, Fire TV, Handy-Fassung) -->
+        <package android:name="com.google.android.youtube.tv" />
+        <package android:name="com.google.android.youtube.googletv" />
+        <package android:name="com.amazon.firetv.youtube" />
+        <package android:name="com.google.android.youtube" />
         <!-- Player-Auswahl: Apps, die Videos abspielen (VLC, Kodi, MX Player …) -->
         <intent>
             <action android:name="android.intent.action.VIEW" />

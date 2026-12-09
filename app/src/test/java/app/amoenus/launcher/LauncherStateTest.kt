@@ -38,7 +38,7 @@ class LauncherStateTest {
     private fun newState(): LauncherState {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         ctx.getSharedPreferences("launcher", 0).edit().clear().commit()
-        return LauncherState(LauncherPrefs(ctx)).apply { apps = sampleApps }
+        return LauncherState(LauncherPrefs(ctx)).apply { setAppsForTest(sampleApps) }
     }
 
     @Test

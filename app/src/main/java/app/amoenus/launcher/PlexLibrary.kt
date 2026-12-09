@@ -109,6 +109,13 @@ data class PlexChapter(val index: Int, val title: String?, val startMs: Long, va
  */
 /** Datenquelle der Mediatheken-Oberfläche (Plex-Server; in Tests eine Attrappe). */
 interface MediaSource {
+    /** Schriftzug-Logo vom Plex-Server; null = keins, dann Titeltext. */
+    suspend fun logo(item: PlexMediaItem): Bitmap? = null
+    fun cachedLogo(item: PlexMediaItem): Bitmap? = null
+    /** Alle Titel einer Mediathek mit Genre, Regie, Darstellern und Gesehen-Stand – für „Für dich“. */
+    suspend fun allItems(section: PlexSection): List<PlexMediaItem>? = page(section, 0, 5000, "titleSort", false, null)?.first
+    /** Trailer (Plex-Extras, mit Plex Pass auch online von Plex) – ratingKey des Trailers oder null. */
+    suspend fun trailer(item: PlexMediaItem): String? = null
     suspend fun sections(): List<PlexSection>?
     suspend fun continueWatching(): List<PlexMediaItem>?
     suspend fun recentlyAdded(section: PlexSection, count: Int): List<PlexMediaItem>?
@@ -172,6 +179,8 @@ data class ServerSession(
 interface ImageSource {
     fun cached(path: String?, w: Int, h: Int): Bitmap?
     suspend fun load(path: String?, w: Int, h: Int): Bitmap?
+    /** Bilder vorab auf den Speicher des Geräts holen (ohne sie zu entpacken) – für Reihen, die gleich kommen. */
+    fun prefetch(paths: List<String>, w: Int, h: Int) {}
 }
 
 class PlexLibrary(val engine: PlexEngine) : MediaSource {
@@ -252,6 +261,16 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
 
     /** Vollständige Daten eines Titels. */
     override suspend fun item(ratingKey: String): PlexMediaItem? = io { full(ratingKey) }
+
+    override suspend fun trailer(item: PlexMediaItem): String? = io {
+        val rk = (if (item.isEpisode) item.grandparentRatingKey else if (item.isSeason) item.parentRatingKey else item.ratingKey) ?: return@io null
+        val list = container("/library/metadata/$rk/extras")?.optJSONArray("Metadata") ?: JSONArray()
+        val all = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+        val t = all.firstOrNull { it.optInt("extraType") == 1 || it.optString("subtype") == "trailer" }
+        android.util.Log.i("AmoenusTrailer", "${item.title}: ${all.size} Extras, Trailer: ${t?.optString("title")} (key ${t?.optString("ratingKey")}, " +
+            "Datei ${t?.optJSONArray("Media")?.optJSONObject(0)?.optJSONArray("Part")?.optJSONObject(0)?.optString("key")?.take(60)})")
+        t?.optString("ratingKey")?.takeIf { it.isNotBlank() }
+    }
 
     private fun full(ratingKey: String): PlexMediaItem? =
         engine.metadata(container("/library/metadata/$ratingKey")).firstOrNull()
@@ -334,6 +353,8 @@ class PlexLibrary(val engine: PlexEngine) : MediaSource {
     override suspend fun servers() = engine.servers()
     override suspend fun chooseServer(id: String?) = engine.chooseServer(id)
     override fun serverLabel(): Pair<String?, Boolean> = engine.serverName to engine.serverIsLocal
+    override suspend fun logo(item: PlexMediaItem) = engine.logo(item)
+    override fun cachedLogo(item: PlexMediaItem) = engine.cachedLogo(item)
 
     override suspend fun history(count: Int): List<HistoryEntry>? = io {
         engine.ensureServer()
@@ -533,6 +554,34 @@ class PlexImages(context: Context, private val library: PlexLibrary) : ImageSour
                     decode(f) ?: run { f.delete(); null }
                 }
             }?.also { memory.put(n, it) }
+        }
+    }
+
+    /**
+     * Vorladen: nur herunterladen und ablegen, nicht entpacken (kostet kaum Rechenzeit). Höchstens 2 gleichzeitig,
+     * niedrige Priorität; pausiert, solange der Player läuft. Doppelte Aufträge werden übersprungen.
+     */
+    private val pre = java.util.concurrent.ThreadPoolExecutor(2, 2, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue()) { r ->
+        Thread(r, "plex-prefetch").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+    }.apply { allowCoreThreadTimeOut(true) }
+    private val queued = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    override fun prefetch(paths: List<String>, w: Int, h: Int) {
+        for (p in paths) {
+            val n = name(p, w, h)
+            if (memory.get(n) != null || File(dir, n).exists() || !queued.add(n)) continue
+            pre.execute {
+                try {
+                    while (MediaProcess.players > 0) Thread.sleep(2000)
+                    val f = File(dir, n)
+                    if (!f.exists()) {
+                        if (!dir.exists()) dir.mkdirs()
+                        val tmp = File(dir, "$n.pre")
+                        val code = runCatching { kotlinx.coroutines.runBlocking { fetch(library.imageUrl(p, w, h), tmp) } }.getOrNull()
+                        if (code == 200 && tmp.length() > 0) tmp.renameTo(f) else tmp.delete()
+                    }
+                } catch (_: Throwable) {} finally { queued.remove(n) }
+            }
         }
     }
 

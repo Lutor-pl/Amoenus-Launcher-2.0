@@ -54,12 +54,14 @@ import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -71,6 +73,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -90,7 +93,7 @@ enum class Panel(val parentName: String?) {
     None(null), Settings(null), Interface("Settings"), InterfaceApps("Interface"), Weather("Interface"),
     WeatherLocation("Weather"), DockCount("Interface"), Wallpaper("Interface"),
     StatusBar("Interface"), Language("Settings"),
-    AppsDesign("Interface"), PlexChannels("InterfaceApps"), PlexConnect("PlexChannels"), PlayerApps("PlexChannels"),
+    AppsDesign("Interface"), PlexChannels("InterfaceApps"), PlexConnect("PlexChannels"), PlayerApps("InterfaceApps"),
     Info("Settings"), Users("Settings"), UserSwitch("Users"), UserCreate("Users"), UserManage("Users"), UserEdit("UserManage"), UserMenu(null),
     HomeButton("Settings"), Apps("Settings"), AllApps(null), Inputs(null);
 
@@ -157,6 +160,7 @@ fun Modifier.blockEnter(blocked: Boolean): Modifier = focusProperties {
 @Composable
 fun GlassPanel(title: String, content: @Composable () -> Unit) {
     val back = LocalPanelBack.current
+    val fm = androidx.compose.ui.platform.LocalFocusManager.current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
         // Mattglas-Fenster mit durchscheinenden Zeilen
         Column(
@@ -166,6 +170,13 @@ fun GlassPanel(title: String, content: @Composable () -> Unit) {
                 .width(Glass.PanelWidth)
                 .glass(RoundedCornerShape(24.dp))
                 .padding(horizontal = 12.dp, vertical = 14.dp)
+                // ◀ geht eine Ebene zurück (wie die Zurück-Taste), außer es liegt links im Fenster noch etwas
+                .onKeyEvent {
+                    if (it.key != Key.DirectionLeft) return@onKeyEvent false
+                    if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0 &&
+                        !fm.moveFocus(androidx.compose.ui.focus.FocusDirection.Left)) back()
+                    true
+                }
                 .panelKeys(back),
         ) {
             Text(title, fontSize = Glass.TitleSize, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(start = 4.dp),
@@ -226,7 +237,7 @@ fun SettingsPanel(
             }
             item { GlassRow(tr("Sprache"), { onOpen(Panel.Language) }, icon = Icons.Outlined.Language, value = I18n.name(), chevron = true) }
             item { GlassDivider() }
-            item { GlassRow(tr("TV-Einstellungen"), onSystemSettings, icon = Icons.Outlined.Settings) }
+            item { GlassRow(tr("Geräteeinstellungen"), onSystemSettings, icon = Icons.Outlined.Settings) }
             item { GlassRow(tr("Info"), { onOpen(Panel.Info) }, icon = Icons.Outlined.Info, subtitle = tr("Über Amoenus"), chevron = true) }
             item {
                 Text("Amoenus Launcher $versionName  ·  Lutor", style = MaterialTheme.typography.bodySmall, color = Glass.TextDim, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
@@ -304,14 +315,47 @@ fun DockCountPanel(state: LauncherState) {
     }
 }
 
-/** Interface → Kanäle: „Plex-Kanäle“ (Unterfenster); weitere Kanäle können hier dazukommen. */
+/**
+ * Interface → Player: Plex Player und Play Me jeweils mit Schalter. Aus heißt ganz aus – die Kachel verschwindet aus
+ * Leiste und „Alle Apps“, beim Plex Player auch „Neu bei Plex“ und „Plex Weiterschauen“. Die Plex-Einstellungen stehen
+ * direkt darunter, solange der Plex Player an ist.
+ */
 @Composable
-fun InterfaceAppsPanel(onOpen: (Panel) -> Unit) {
+fun InterfaceAppsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (LauncherState.Toggle) -> Unit, onOpen: (Panel) -> Unit) {
     val first = rememberFirstFocus()
+    fun flip(t: LauncherState.Toggle) { if (!t.on && !plex.configured) onConnectFor(t) else t.toggle() }
     GlassPanel(tr("Player")) {
         PanelList {
-            item { GlassRow(tr("Plex Player"), { onOpen(Panel.PlexChannels) }, Modifier.focusRequester(first), icon = Icons.Outlined.VideoLibrary, chevron = true) }
+            item {
+                // Kein Schalter mehr hier: „Plex Player“ öffnet eine eigene Seite (Schalter, Kacheln, Player-Auswahl)
+                GlassRow(tr("Amoenus Kino"), { onOpen(Panel.PlexChannels) }, Modifier.focusRequester(first), leading = { PlayerGlyphBox(MediaGlyph.PlexPlayer) },
+                    subtitle = if (!plex.configured) tr("Nicht verbunden") else null,
+                    value = if (state.plexPlayerOn.on && plex.configured) tr("Ein") else tr("Aus"), chevron = true)
+            }
+            item { GlassDivider() }
+            item {
+                val installed = state.playMeInstalled
+                GlassRow("Play Me", { if (installed) state.playMeOn.toggle() }, leading = { PlayerGlyphBox(MediaGlyph.PlayFolder) },
+                    subtitle = if (installed) tr("USB und Netzwerkfreigaben") else tr("Nicht installiert"), enabled = installed,
+                    trailing = { GlassSwitch(installed && state.playMeOn.on) })
+            }
+            item { GlassDivider() }
+            item {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                GlassRow(tr("Player-Auswahl"), { onOpen(Panel.PlayerApps) }, icon = Icons.Outlined.Apps,
+                    subtitle = tr("Andere installierte Apps"),
+                    value = PlayerApps.label(ctx, PlayerSettings.externalApp(ctx)) ?: tr("Aus"), chevron = true)
+            }
         }
+    }
+}
+
+/** Eigenes Symbol (weißer Umriss, oranger Akzent) im Kästchen der Glas-Zeilen. */
+@Composable
+private fun PlayerGlyphBox(g: MediaGlyph) {
+    val c = androidx.tv.material3.LocalContentColor.current
+    Box(Modifier.size(Glass.IconBox).clip(RoundedCornerShape(8.dp)).background(c.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+        MediaIcon(g, c, Modifier.size(Glass.IconSize))
     }
 }
 
@@ -323,22 +367,23 @@ fun InterfaceAppsPanel(onOpen: (Panel) -> Unit) {
 fun PlexChannelsPanel(state: LauncherState, plex: PlexEngine, onConnectFor: (LauncherState.Toggle) -> Unit, onOpen: (Panel) -> Unit) {
     val first = rememberFirstFocus()
     fun flip(t: LauncherState.Toggle) { if (!t.on && !plex.configured) onConnectFor(t) else t.toggle() }
-    GlassPanel(tr("Plex Player")) {
+    GlassPanel(tr("Amoenus Kino")) {
         PanelList {
             item {
-                GlassRow(tr("Neu bei Plex"), { flip(state.showNewOnPlex) }, Modifier.focusRequester(first), icon = Icons.Outlined.ViewCarousel,
-                    trailing = { GlassSwitch(state.showNewOnPlex.on && plex.configured) })
-            }
-            item {
-                GlassRow(tr("Plex Weiterschauen"), { flip(state.showContinueWatching) }, icon = Icons.Outlined.PlayCircleOutline,
-                    trailing = { GlassSwitch(state.showContinueWatching.on && plex.configured) })
+                GlassRow(tr("Amoenus Kino"), { flip(state.plexPlayerOn) }, Modifier.focusRequester(first), leading = { PlayerGlyphBox(MediaGlyph.PlexPlayer) },
+                    subtitle = if (!plex.configured) tr("Nicht verbunden") else null,
+                    trailing = { GlassSwitch(state.plexPlayerOn.on && plex.configured) })
             }
             item { GlassDivider() }
             item {
-                val ctx = androidx.compose.ui.platform.LocalContext.current
-                GlassRow(tr("Player-Auswahl"), { onOpen(Panel.PlayerApps) }, icon = Icons.Outlined.Apps,
-                    subtitle = tr("Andere installierte Apps"),
-                    value = PlayerApps.label(ctx, PlayerSettings.externalApp(ctx)) ?: tr("Aus"), chevron = true)
+                GlassRow(tr("Neu bei Plex"), { flip(state.showNewOnPlex) }, icon = Icons.Outlined.ViewCarousel,
+                    enabled = state.plexPlayerOn.on,
+                    trailing = { GlassSwitch(state.plexPlayerOn.on && state.showNewOnPlex.on && plex.configured) })
+            }
+            item {
+                GlassRow(tr("Plex Weiterschauen"), { flip(state.showContinueWatching) }, icon = Icons.Outlined.PlayCircleOutline,
+                    enabled = state.plexPlayerOn.on,
+                    trailing = { GlassSwitch(state.plexPlayerOn.on && state.showContinueWatching.on && plex.configured) })
             }
         }
     }
@@ -498,6 +543,12 @@ fun InputsPanel(onOpenInput: (String) -> Unit) {
 
 @Composable
 fun HomeButtonPanel(isDefault: Boolean, serviceOn: Boolean, onOpenAccessibility: () -> Unit) {
+    // Vor dem Einschalten: deutlicher Hinweis mit Zustimmung (Richtlinie von Google Play für Bedienungshilfen)
+    var disclosure by remember { mutableStateOf(false) }
+    if (disclosure) {
+        HomeButtonDisclosure(onAccept = { disclosure = false; onOpenAccessibility() }, onDecline = { disclosure = false })
+        return
+    }
     val first = rememberFirstFocus()
     GlassPanel(tr("Home-Taste")) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
@@ -511,7 +562,7 @@ fun HomeButtonPanel(isDefault: Boolean, serviceOn: Boolean, onOpenAccessibility:
                 color = if (isDefault || serviceOn) Color(0xFF8BE0B0) else Color(0xFFFFC37A),
             )
             GlassRow(
-                tr("Bedienungshilfe „Amoenus Home-Taste“"), onOpenAccessibility, Modifier.focusRequester(first),
+                tr("Bedienungshilfe „Amoenus Home-Taste“"), { if (serviceOn) onOpenAccessibility() else disclosure = true }, Modifier.focusRequester(first),
                 subtitle = if (serviceOn) tr("Ein") else tr("Aus. Auswählen öffnet die Bedienungshilfen (falls vorhanden)."),
                 trailing = { GlassSwitch(serviceOn) },
             )
@@ -526,6 +577,32 @@ fun HomeButtonPanel(isDefault: Boolean, serviceOn: Boolean, onOpenAccessibility:
                 style = MaterialTheme.typography.bodySmall, color = Color.White,
                 modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).padding(12.dp),
             )
+        }
+    }
+}
+
+/** Hinweis vor dem Einschalten der Bedienungshilfe: was sie tut, was sie nicht tut, Zustimmung oder Ablehnung. */
+@Composable
+private fun HomeButtonDisclosure(onAccept: () -> Unit, onDecline: () -> Unit) {
+    val first = rememberFirstFocus()
+    CompositionLocalProvider(LocalPanelBack provides onDecline) {
+        CenterWindow(width = 520.dp) {
+            Text(tr("Bedienungshilfe für die Home-Taste"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            GlassDivider(Modifier.padding(top = 6.dp, bottom = 10.dp))
+            listOf(
+                "Amoenus nutzt die Bedienungshilfen von Android (Accessibility Service), damit die Home-Taste der Fernbedienung Amoenus öffnet – auch auf Geräten, bei denen man den Standard-Launcher nicht ändern kann.",
+                "Dafür erkennt der Dienst nur die Home-Taste und die „Alle Apps“-Taste sowie, ob gerade der Original-Launcher im Vordergrund ist.",
+                "Er liest keine Bildschirminhalte und keine anderen Tasten oder Eingaben. Es wird nichts gespeichert und nichts weitergegeben.",
+                "Die Funktion ist freiwillig. Du kannst sie in den Bedienungshilfen jederzeit wieder ausschalten.",
+            ).forEach { t ->
+                Text(tr(t), fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.88f), lineHeight = 15.sp, modifier = Modifier.padding(bottom = 7.dp))
+            }
+            Text(tr("Nach „Zustimmen“ öffnen sich die Bedienungshilfen. Dort „Amoenus Home-Taste“ einschalten."),
+                fontSize = 9.5.sp, color = Glass.TextDim, lineHeight = 14.sp, modifier = Modifier.padding(top = 2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 14.dp).align(Alignment.CenterHorizontally)) {
+                GlassButton(tr("Ablehnen"), onDecline)
+                GlassButton(tr("Zustimmen"), onAccept, Modifier.focusRequester(first), primary = true)
+            }
         }
     }
 }

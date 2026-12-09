@@ -102,7 +102,7 @@ fun AppMenu(
                     Text(app.label, fontSize = Glass.TitleSize, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
                 }
                 Text(
-                    app.packageName + (version?.let { "\nv$it" } ?: ""),
+                    (if (app.packageName == PLEX_PLAYER_PKG) tr("Im Launcher eingebaut") else app.packageName) + (version?.let { "\nv$it" } ?: ""),
                     fontSize = 9.sp, color = Glass.TextDim,
                     modifier = Modifier.padding(start = 4.dp, top = 6.dp),
                 )
@@ -124,9 +124,13 @@ fun AppMenu(
                     if (isHidden) tr("Einblenden") else tr("Ausblenden"),
                 ) { state.setHidden(app.packageName, !isHidden); onDismiss() }
 
-                GlassDivider(Modifier.padding(vertical = 6.dp))
-                MenuItem(Icons.Outlined.Info, tr("App-Info")) { onDismiss(); onAppInfo() }
-                MenuItem(Icons.Outlined.Delete, tr("Deinstallieren")) { onDismiss(); onUninstall() }
+                // Plex Player ist keine eigene App (kein App-Info); Plex Player und Play Me ohne „Deinstallieren“ –
+                // ausschalten geht unter Einstellungen → Player
+                if (app.packageName != PLEX_PLAYER_PKG) {
+                    GlassDivider(Modifier.padding(vertical = 6.dp))
+                    MenuItem(Icons.Outlined.Info, tr("App-Info")) { onDismiss(); onAppInfo() }
+                    if (!isBuiltinPlayer(app.packageName)) MenuItem(Icons.Outlined.Delete, tr("Deinstallieren")) { onDismiss(); onUninstall() }
+                }
             }
         }
     }

@@ -177,11 +177,15 @@ fun GlassRow(
             }
             Box(Modifier.padding(start = if (leading != null || icon != null) 10.dp else 3.dp).weight(1f)) {
                 Column {
-                    Text(title, fontSize = Glass.RowTitle, fontWeight = FontWeight.Medium)
+                    // Schrift wie im Launcher (Abstand 0,5) – fest gesetzt, damit die Fenster der Mediatheken und des
+                    // Players genauso aussehen; enge Zeilen, falls ein langer Text umbricht
+                    Text(title, fontSize = Glass.RowTitle, fontWeight = FontWeight.Medium, letterSpacing = 0.5.sp, lineHeight = 15.sp,
+                        onTextLayout = { r -> TextFit.log?.let { if (r.lineCount > 1) it += title } })
                     if (subtitle != null) Text(subtitle, fontSize = Glass.RowSub, color = LocalContentColor.current.copy(alpha = 0.68f), lineHeight = 11.sp)
                 }
             }
-            if (value != null) Text(value, fontSize = Glass.RowValue, color = LocalContentColor.current.copy(alpha = 0.68f))
+            if (value != null) Text(value, fontSize = Glass.RowValue, color = LocalContentColor.current.copy(alpha = 0.68f),
+                onTextLayout = { r -> TextFit.log?.let { if (r.lineCount > 1 || r.hasVisualOverflow) it += "$title → $value" } })
             trailing?.invoke(this)
             if (chevron) Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.padding(start = 4.dp).size(17.dp))
         }
@@ -312,3 +316,7 @@ fun GlassTextField(
         },
     )
 }
+
+
+/** Nur für Tests: sammelt Zeilen-Texte, die nicht in eine Zeile passen (im Betrieb aus, kostet nichts). */
+internal object TextFit { @Volatile var log: MutableList<String>? = null }

@@ -71,7 +71,8 @@ class MediaActivity : ComponentActivity() {
                 images = images,
                 refreshTick = refresh.intValue,
                 actions = MediaActions(
-                    play = { key, start -> play(key, start) },
+                    // Nach dem Abspielen gilt wieder der Stand von Plex (neuer Fortschritt) – Markierungen vergessen
+                    play = { key, start -> ProgressBus.marks.clear(); play(key, start) },
                     openInPlex = { item -> openInPlexApp(item) },
                     close = { finish() },
                 ),
@@ -103,6 +104,7 @@ class MediaActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        I18n.init(this)  // Sprache kann im Launcher umgestellt worden sein
         handler.removeCallbacks(closeIfIdle)
     }
 
@@ -196,4 +198,6 @@ class MediaActions(
     val play: (ratingKey: String, startMs: Long) -> Unit,
     val openInPlex: (PlexMediaItem) -> Unit,
     val close: () -> Unit,
+    /** Trailer abspielen; ohne Angabe wie ein Titel von vorn. */
+    val playTrailer: ((String) -> Unit)? = null,
 )

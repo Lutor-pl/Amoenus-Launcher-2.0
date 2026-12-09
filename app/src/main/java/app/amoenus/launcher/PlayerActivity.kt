@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -87,6 +88,14 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_KEY = "rating_key"
         private const val EXTRA_START = "start_ms"
         private const val EXTRA_TO_DETAIL = "to_detail"
+        private const val EXTRA_URL = "local_url"
+        private const val EXTRA_TITLE = "local_title"
+        private const val EXTRA_SUB = "local_sub"
+        /** Datei abspielen (Play Me): Adresse, Titel, Kennung für Weiterschauen; startMs -1 = dort weiter, wo man war. */
+        fun startLocal(context: Context, url: String, title: String, id: String, startMs: Long = -1, subtitle: String? = null) {
+            context.startActivity(Intent(context, PlayerActivity::class.java).putExtra(EXTRA_KEY, id).putExtra(EXTRA_URL, url)
+                .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_SUB, subtitle).putExtra(EXTRA_START, startMs).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
         /**
          * Startposition: -1 = dort weiter, wo man aufgehört hat; 0 = von vorne.
          * toDetail: nach Zurück/Stopp die Detailseite des Titels in den Mediatheken öffnen (Start aus dem Launcher).
@@ -155,7 +164,7 @@ class PlayerActivity : ComponentActivity() {
     inner class PlaybackSession(val info: PlexPlayback, var engine: VideoEngine, engineName: String, val reason: String) {
         var engineName by mutableStateOf(engineName)
         /** 0 = Original (Direct Play), sonst kbit/s des umgewandelten Streams. */
-        var kbps by mutableIntStateOf(initialQuality())
+        var kbps by mutableIntStateOf(if (info.local) 0 else initialQuality())
         var transcodeSession: String? = null
         /** Beim umgewandelten Stream beginnt die Zeit des Players bei diesem Versatz. */
         var baseMs = 0L
@@ -215,7 +224,16 @@ class PlayerActivity : ComponentActivity() {
             finished = true
             val t = position(); val d = duration()
             val ts = transcodeSession
+            // Datei: Stelle merken und das gerade sichtbare Bild für „Weiterschauen“ festhalten
+            if (info.local) {
+                val id = info.item.ratingKey!!.removePrefix("local:")
+                LocalProgress.save(context, id, t, d)
+                // Standbild aus der Datei holen (ein Bildschirmabgriff ist bei Videochip-Wiedergabe schwarz)
+                LocalProgress.frameFromFile(context.applicationContext, id, info.partKey, t)
+            }
             engine.release()
+            // Eigener Verlauf für „Für dich“ (wie weit geschaut – auch abgebrochene Titel zählen)
+            if (d > 0 && info.item.type != "clip") WatchHistory.record(context, info.item, t.toFloat() / d)
             MediaProcess.track(CoroutineScope(Dispatchers.IO).launch {
                 plex.reportTimeline(info, "stopped", t)
                 if (d > 0 && t >= d * 0.9) plex.scrobble(info)
@@ -255,7 +273,9 @@ class PlayerActivity : ComponentActivity() {
         LaunchedEffect(request) {
             val (key, start) = request
             loadError = null
-            val info = plex.playback(key)
+            val url = intent.getStringExtra(EXTRA_URL)
+            val info = if (url != null) localPlayback(url, intent.getStringExtra(EXTRA_TITLE) ?: key, key,
+                LocalProgress.position(this@PlayerActivity, key), intent.getStringExtra(EXTRA_SUB)) else plex.playback(key)
             if (info == null) { loadError = tr("Der Plex-Server antwortet nicht."); return@LaunchedEffect }
             val choice = EngineChooser.choose(this@PlayerActivity, info)
             val (engine, name) = createEngine(choice.engine, choice.hwVideo)
@@ -333,6 +353,23 @@ class PlayerActivity : ComponentActivity() {
         /** Kapitel-Kacheln unter der Bedienleiste (▼ öffnet, ▲ schließt). */
         var chaptersOpen by remember { mutableStateOf(false) }
         LaunchedEffect(osd) { if (!osd) chaptersOpen = false }
+        // Dateien (Play Me): eigene Kapitel der Datei, sonst 10 gleich lange Abschnitte; Bilder werden beim ersten Öffnen geholt
+        val localId = remember(s) { if (s.info.local) s.info.item.ratingKey!!.removePrefix("local:") else null }
+        var localChapters by remember(s) { mutableStateOf<List<PlexChapter>>(emptyList()) }
+        LaunchedEffect(s, duration > 0) {
+            if (localId != null && duration > 0 && localChapters.isEmpty()) localChapters = LocalProgress.chapters(ctx, localId, s.engine.chapterList(), duration)
+        }
+        LaunchedEffect(chaptersOpen, localChapters.isNotEmpty()) {
+            if (!chaptersOpen || localId == null || localChapters.isEmpty()) return@LaunchedEffect
+            // Über die Netzwerkfreigabe nicht gleichzeitig zum Film Bilder lesen – das bremst den Film aus (nur USB)
+            if (s.info.partKey.startsWith("http")) return@LaunchedEffect
+            withContext(Dispatchers.IO) {
+                LocalProgress.makeChapterThumbs(ctx.applicationContext, localId, s.info.partKey, localChapters) { i, path ->
+                    runOnUiThread { localChapters = localChapters.map { if (it.index == i) it.copy(thumb = path) else it } }
+                }
+            }
+        }
+        val chapters = if (localId != null) localChapters else s.info.chapters
         // Bandbreite: was gerade vom Server ankommt (1× pro Sekunde)
         val bwHistory = remember { androidx.compose.runtime.mutableStateListOf<Float>() }
         var bwNow by remember { mutableStateOf<Long?>(null) }
@@ -542,8 +579,10 @@ class PlayerActivity : ComponentActivity() {
 
             // Datenfluss-Fenster: über der Leiste, solange sie sichtbar ist, sonst unten rechts in der Ecke
             if (bwOpen) Box(Modifier.fillMaxSize()) {
-                BandwidthPanel(bwHistory, bwNow, bwStream, bwBuffer, bwLocal, s.transcodeSession != null,
-                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (!osd) 28.dp else if (chaptersOpen) 210.dp else 150.dp))
+                BandwidthPanel(bwHistory, bwNow, bwStream, bwBuffer, bwLocal || s.info.local, s.transcodeSession != null,
+                    Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (!osd) 28.dp else if (chaptersOpen) 210.dp else 150.dp),
+                    // Play Me spielt eigene Dateien ab, ohne Server
+                    title = if (s.info.local) tr("Datenfluss") else tr("Datenfluss vom Server"))
             }
             AnimatedVisibility(osd || seekTarget != null, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize()) {
@@ -562,8 +601,8 @@ class PlayerActivity : ComponentActivity() {
                             Row(Modifier.fillMaxWidth().onPreviewKeyEvent { ev ->
                                 // ▼ unter den Knöpfen: Kapitel-Kacheln einblenden
                                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && !chaptersOpen) {
-                                    android.util.Log.i("AmoenusPlayer", "Kapitel von Plex: ${s.info.chapters.size}")
-                                    if (s.info.chapters.size > 1) { chaptersOpen = true; touch(); true }
+                                    android.util.Log.i("AmoenusPlayer", "Kapitel: ${chapters.size}")
+                                    if (chapters.size > 1) { chaptersOpen = true; touch(); true }
                                     else {
                                         // Ohne Kapitel sagen, warum nichts kommt
                                         android.widget.Toast.makeText(this@PlayerActivity, tr("Dieser Titel hat keine Kapitel."), android.widget.Toast.LENGTH_SHORT).show()
@@ -586,11 +625,12 @@ class PlayerActivity : ComponentActivity() {
                                     BandwidthChip(bwNow, bwHistory) { bwOpen = !bwOpen; touch() }
                                     GlassChip(null, { menu = Menu.Audio }, icon = Icons.Outlined.Audiotrack, height = 30.dp)
                                     GlassChip(null, { menu = Menu.Subtitles }, icon = Icons.Outlined.ClosedCaption, height = 30.dp)
-                                    GlassChip(null, { menu = Menu.Quality }, icon = Icons.Outlined.HighQuality, height = 30.dp)
-                                    GlassChip(null, { menu = Menu.Engine }, icon = Icons.Outlined.Tune, height = 30.dp)
+                                    // Qualität (Umwandeln) gibt es nur beim Plex-Server, nicht bei Dateien
+                                    if (!s.info.local) GlassChip(null, { menu = Menu.Quality }, icon = Icons.Outlined.HighQuality, height = 30.dp)
+                                    GlassChip(null, { menu = Menu.Engine }, icon = Icons.Outlined.PlayCircle, height = 30.dp)
                                 }
                             }
-                            if (chaptersOpen && s.info.chapters.size > 1) Chapters(s.info.chapters, position,
+                            if (chaptersOpen && chapters.size > 1) Chapters(chapters, position, if (localId != null) LocalImages else images,
                                 onPick = { s.seek(it.startMs); touch() }, onActivity = { touch() },
                                 onClose = { chaptersOpen = false; runCatching { playFocus.requestFocus() } })
                         }
@@ -781,7 +821,7 @@ class PlayerActivity : ComponentActivity() {
      * orange markiert; OK springt hin, ▲ schließt die Reihe wieder.
      */
     @Composable
-    private fun Chapters(chapters: List<PlexChapter>, position: Long, onPick: (PlexChapter) -> Unit, onActivity: () -> Unit, onClose: () -> Unit) {
+    private fun Chapters(chapters: List<PlexChapter>, position: Long, imgs: ImageSource, onPick: (PlexChapter) -> Unit, onActivity: () -> Unit, onClose: () -> Unit) {
         val currentIdx = chapters.indexOfLast { position >= it.startMs }.coerceAtLeast(0)
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val currentFocus = remember { FocusRequester() }
@@ -802,10 +842,14 @@ class PlayerActivity : ComponentActivity() {
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 LaunchedEffect(focused) { if (focused) onActivity() }
-                DockTile({ onPick(ch) }, interaction, Modifier.width(104.dp).aspectRatio(2f).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier),
+                // Am ersten Kapitel ◀ und am letzten ▶ bleiben in der Reihe (Fokus springt sonst zu den Knöpfen darüber)
+                val edge = Modifier.onPreviewKeyEvent { ev ->
+                    (i == 0 && ev.key == Key.DirectionLeft) || (i == chapters.lastIndex && ev.key == Key.DirectionRight)
+                }
+                DockTile({ onPick(ch) }, interaction, edge.width(104.dp).aspectRatio(2f).then(if (i == currentIdx) Modifier.focusRequester(currentFocus) else Modifier),
                     // Leuchten weiter im Hintergrund: breiter und weicher als in der Favoritenleiste
                     glow = androidx.tv.material3.Glow(Glass.Glow.copy(alpha = 0.45f), 30.dp)) {
-                    PlexImage(images, ch.thumb, 240, 120, Modifier.fillMaxSize())
+                    PlexImage(imgs, ch.thumb, 240, 120, Modifier.fillMaxSize())
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
                         .padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 4.dp)) {
@@ -1047,13 +1091,14 @@ internal fun Sparkline(values: List<Float>, color: Color, reference: Float?, mod
 
 /** Aufgeklapptes Detail: Verlauf, Film-Bitrate (gestrichelt), Puffer, Verbindung. */
 @Composable
-internal fun BandwidthPanel(history: List<Float>, now: Long?, stream: Long?, buffer: Float?, local: Boolean, transcoded: Boolean, modifier: Modifier) {
+internal fun BandwidthPanel(history: List<Float>, now: Long?, stream: Long?, buffer: Float?, local: Boolean, transcoded: Boolean, modifier: Modifier,
+                            title: String = tr("Datenfluss vom Server")) {
     // Rauchglas: dunkel und durchscheinend (das Bild bleibt sichtbar), flach – Werte in zwei Spalten
     val shape = RoundedCornerShape(16.dp)
     Column(modifier.width(340.dp).smokyGlass(shape)
         .padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Datenfluss vom Server"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text(mbit(now), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(6.dp))

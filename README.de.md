@@ -71,7 +71,7 @@
 ### System
 - **Sprachen:** Deutsch, Englisch, Polnisch, Italienisch, Französisch, Spanisch
 - Direkter Weg zu den TV-Einstellungen
-- **Info-Seite** (Einstellungen → Info): was Amoenus kann, dazu ein freiwilliges **Trinkgeld** per PayPal-QR-Code (5 €, 10 €, 20 € oder eigener Betrag). Das Trinkgeld schaltet keine zusätzlichen Funktionen frei – Amoenus ist kostenlos und bleibt es auch.
+- **Info-Seite** (Einstellungen → Info): was Amoenus kann. Amoenus ist kostenlos und bleibt es auch.
 - **Home-Taste:** eigene Bedienungshilfe „Amoenus Home-Taste“ für Geräte ohne Launcher-Auswahl
 - Sparsam: der Launcher selbst ist klein; die APK (etwa 25 MB) besteht fast nur aus dem Player-Kern. Bilder werden 30 s nach dem Wechsel in den Hintergrund freigegeben, eigene Fotos beim Import auf 1920 × 1080 verkleinert
 

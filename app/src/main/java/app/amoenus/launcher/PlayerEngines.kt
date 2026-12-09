@@ -64,6 +64,8 @@ interface VideoEngine {
     /** Vorausgepufferte Sekunden, null = unbekannt. */
     val bufferSec: Float? get() = null
     fun tracks(kind: TrackKind): List<MediaTrack>
+    /** Kapitel der Datei (Start in ms, Name) – nur wo der Player sie selbst liest (mpv). */
+    fun chapterList(): List<Pair<Long, String?>> = emptyList()
     /** null = Untertitel aus. */
     fun select(kind: TrackKind, id: String?)
     fun release()
@@ -346,6 +348,9 @@ object EngineChooser {
     fun choose(context: Context, p: PlexPlayback): Choice {
         val mode = PlayerSettings.titleEngine(context, p.titleKey) ?: PlayerSettings.engine(context)
         val hw = videoInHardware(p)
+        // Dateien: Spuren und Codecs sind vorher unbekannt – der Allesspieler mpv, außer fest Media3 gewählt
+        if (p.local) return if (mode == PlayerSettings.ENGINE_MEDIA3 || !PlayerSettings.mpvSupported) Choice(PlayerSettings.ENGINE_MEDIA3, tr("fest eingestellt"), true)
+            else Choice(PlayerSettings.ENGINE_MPV, tr("Datei"), true)
         if (mode == PlayerSettings.ENGINE_MEDIA3) return Choice(mode, tr("fest eingestellt"), hw)
         if (mode == PlayerSettings.ENGINE_MPV && PlayerSettings.mpvSupported) return Choice(mode, tr("fest eingestellt"), hw)
         if (!PlayerSettings.mpvSupported) return Choice(PlayerSettings.ENGINE_MEDIA3, tr("mpv braucht Android 8"), hw)
@@ -427,19 +432,60 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
     private var vo = if (hwVideo) "mediacodec_embed" else "gpu"
     private fun hwdecFor(v: String) = when { !hwVideo -> "no"; v == "gpu" -> "mediacodec,mediacodec-copy"; else -> "mediacodec" }
 
-    override val inputBps: Long? get() = if (released) null else runCatching { mpv.getPropertyInt("cache-speed")?.toLong()?.times(8) }.getOrNull()
-    override val streamBps: Long? get() = if (released) null else runCatching {
-        val v = mpv.getPropertyDouble("video-bitrate") ?: 0.0; val a = mpv.getPropertyDouble("audio-bitrate") ?: 0.0
-        (v + a).toLong().takeIf { it > 0 }
-    }.getOrNull()
-    override val bufferSec: Float? get() = if (released) null else runCatching { mpv.getPropertyDouble("demuxer-cache-duration")?.toFloat() }.getOrNull()
+    override fun chapterList(): List<Pair<Long, String?>> = if (released) emptyList() else runCatching {
+        val n = mpv.getPropertyInt("chapter-list/count") ?: 0
+        (0 until n).mapNotNull { i ->
+            val t = mpv.getPropertyDouble("chapter-list/$i/time") ?: return@mapNotNull null
+            (t * 1000).toLong() to mpv.getPropertyString("chapter-list/$i/title")?.takeIf { it.isNotBlank() }
+        }
+    }.getOrDefault(emptyList())
+
+    /*
+     * Zustand von mpv wird im Hintergrund abgefragt (alle 150 ms) und hier zwischengespeichert. Die Oberfläche liest nur
+     * diese Werte: Abfragen bei mpv können blockieren, solange mpv auf das Netz wartet (Netzwerkfreigabe beim Spulen) –
+     * im Hauptthread führte das zum Hänger („App reagiert nicht“).
+     */
+    private val lock = Any()
+    @Volatile private var cTime: Double? = null
+    @Volatile private var cDur = 0.0
+    @Volatile private var cPause = false
+    @Volatile private var cCache = false
+    @Volatile private var cSeeking = false
+    @Volatile private var cEof = false
+    @Volatile private var cIdle = false
+    @Volatile private var cDw = 0
+    @Volatile private var cDh = 0
+    @Volatile private var cSpeed: Long? = null
+    @Volatile private var cRate: Long? = null
+    @Volatile private var cBuf: Float? = null
+    /** Befehle an mpv (Spulen, Pause) der Reihe nach im Hintergrund – nie im Hauptthread warten. */
+    private val cmd = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "mpv-cmd").apply { isDaemon = true } }
+    private fun async(block: () -> Unit) { if (!released) runCatching { cmd.execute { synchronized(lock) { if (!released) runCatching(block) } } } }
+
+    private fun refresh() = synchronized(lock) {
+        if (released) return
+        cTime = mpv.getPropertyDouble("time-pos"); cDur = mpv.getPropertyDouble("duration") ?: 0.0
+        cPause = mpv.getPropertyBoolean("pause") == true; cCache = mpv.getPropertyBoolean("paused-for-cache") == true
+        cSeeking = mpv.getPropertyBoolean("seeking") == true; cEof = mpv.getPropertyBoolean("eof-reached") == true
+        cIdle = mpv.getPropertyBoolean("idle-active") == true
+        cDw = mpv.getPropertyInt("video-params/dw") ?: 0; cDh = mpv.getPropertyInt("video-params/dh") ?: 0
+        cSpeed = mpv.getPropertyInt("cache-speed")?.toLong()?.times(8)
+        cRate = ((mpv.getPropertyDouble("video-bitrate") ?: 0.0) + (mpv.getPropertyDouble("audio-bitrate") ?: 0.0)).toLong().takeIf { it > 0 }
+        cBuf = mpv.getPropertyDouble("demuxer-cache-duration")?.toFloat()
+    }
+
+    override val inputBps: Long? get() = if (released) null else cSpeed
+    override val streamBps: Long? get() = if (released) null else cRate
+    override val bufferSec: Float? get() = if (released) null else cBuf
 
     override val error: String? get() =
-        if (!released && loaded && System.currentTimeMillis() - loadedAt > 6000 && mpv.getPropertyBoolean("idle-active") == true) "mpv" else null
+        if (!released && loaded && System.currentTimeMillis() - loadedAt > 6000 && cIdle) "mpv" else null
 
     init {
         with(mpv) {
             setOptionString("config", "no")
+            // Nur Warnungen ins Protokoll – sonst verdrängt mpv dort in Sekunden alle anderen Einträge
+            setOptionString("msg-level", "all=warn")
             setOptionString("vo", vo)
             setOptionString("gpu-context", "android")
             setOptionString("opengl-es", "yes")
@@ -481,6 +527,9 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
             setOptionString("force-window", "no")
             setOptionString("idle", "once")
         }
+        Thread({
+            while (!released) { runCatching { refresh() }; Thread.sleep(150) }
+        }, "mpv-poll").apply { isDaemon = true }.start()
     }
 
     /** libass braucht eine Schrift: eine Systemschrift in den App-Ordner kopieren (alle laden wäre zu langsam). */
@@ -533,23 +582,21 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
         loaded = true; loadedAt = System.currentTimeMillis()
     }
 
-    override fun play() { if (!released) mpv.setPropertyBoolean("pause", false) }
-    override fun pause() { if (!released) mpv.setPropertyBoolean("pause", true) }
-    override fun seekTo(ms: Long) { if (!released) mpv.command(arrayOf("seek", "%.3f".format(Locale.US, ms / 1000.0), "absolute")) }
-
-    override val isPlaying get() = !released && mpv.getPropertyBoolean("pause") == false && !isBuffering
-    override val isBuffering get() = !released && (mpv.getPropertyBoolean("paused-for-cache") == true || mpv.getPropertyBoolean("seeking") == true ||
-        (loaded && mpv.getPropertyDouble("time-pos") == null && error == null))
-    override val isEnded get() = !released && mpv.getPropertyBoolean("eof-reached") == true
-    private var lastPos = 0L
-    override val positionMs get() = if (released) lastPos else ((mpv.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong().also { if (it > 0) lastPos = it }
-    override val durationMs get() = if (released) 0L else ((mpv.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
-    override val videoAspect: Float? get() {
-        if (released) return null
-        val w = mpv.getPropertyInt("video-params/dw") ?: return null
-        val h = mpv.getPropertyInt("video-params/dh") ?: return null
-        return if (w > 0 && h > 0) w.toFloat() / h else null
+    override fun play() { cPause = false; async { mpv.setPropertyBoolean("pause", false) } }
+    override fun pause() { cPause = true; async { mpv.setPropertyBoolean("pause", true) } }
+    override fun seekTo(ms: Long) {
+        // Sofort die neue Stelle zeigen; mpv springt im Hintergrund hin
+        cTime = ms / 1000.0; lastPos = ms
+        async { mpv.command(arrayOf("seek", "%.3f".format(Locale.US, ms / 1000.0), "absolute")) }
     }
+
+    override val isPlaying get() = !released && !cPause && !isBuffering
+    override val isBuffering get() = !released && (cCache || cSeeking || (loaded && cTime == null && error == null))
+    override val isEnded get() = !released && cEof
+    @Volatile private var lastPos = 0L
+    override val positionMs get() = if (released) lastPos else ((cTime ?: 0.0) * 1000).toLong().also { if (it > 0) lastPos = it }
+    override val durationMs get() = if (released) 0L else (cDur * 1000).toLong()
+    override val videoAspect: Float? get() = if (released || cDw <= 0 || cDh <= 0) null else cDw.toFloat() / cDh
 
     override fun tracks(kind: TrackKind): List<MediaTrack> {
         if (released) return emptyList()
@@ -597,9 +644,15 @@ class MpvEngine(private val context: Context, passthrough: Boolean, private val 
     override fun release() {
         if (released) return
         released = true
-        runCatching { mpv.command(arrayOf("stop")) }
-        runCatching { mpv.setPropertyString("vo", "null"); mpv.detachSurface() }
-        runCatching { mpv.destroy() }
+        // Im Hintergrund beenden, erst wenn keine Abfrage mehr läuft (Sperre) – hängt mpv am Netz, wartet nicht die Oberfläche
+        cmd.shutdownNow()
+        Thread({
+            synchronized(lock) {
+                runCatching { mpv.command(arrayOf("stop")) }
+                runCatching { mpv.setPropertyString("vo", "null"); mpv.detachSurface() }
+                runCatching { mpv.destroy() }
+            }
+        }, "mpv-release").start()
     }
 }
 

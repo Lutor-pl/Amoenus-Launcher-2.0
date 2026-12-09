@@ -26,25 +26,41 @@ object I18n {
     private val ORDER = listOf("en", "pl", "it", "fr", "es")
 
     var lang by mutableStateOf("de"); private set
+    /** Der Launcher meldet darüber jede Sprachwahl an Play Me. */
+    var onChosen: ((String) -> Unit)? = null
     val locale: Locale get() = Locale(lang)
     private var sp: android.content.SharedPreferences? = null
 
     fun init(context: Context) {
-        sp = context.getSharedPreferences("launcher" + Profiles.suffix, Context.MODE_PRIVATE)
+        // Mediatheken und Player laufen in eigenen Prozessen: die Einstellung jedes Mal frisch von der Datei lesen,
+        // sonst bliebe dort nach einem Sprachwechsel im Launcher die alte Sprache stehen
+        @Suppress("DEPRECATION")
+        sp = context.getSharedPreferences("launcher" + Profiles.suffix, Context.MODE_MULTI_PROCESS)
         val system = Locale.getDefault().language
-        lang = sp?.getString("language", null) ?: (if (LANGUAGES.any { it.first == system }) system else "de")
+        lang = sp?.getString("language", null) ?: (if (LANGUAGES.any { it.first == system }) system else "en")
     }
+
+    /** Sprache des Fernsehers, falls übersetzt, sonst Englisch. */
+    fun systemLanguage(): String = Locale.getDefault().language.let { l -> if (LANGUAGES.any { it.first == l }) l else "en" }
+
+    /** Für Play Me: zusätzlich die weiteren Sprachen (nl, pt, tr, cs) – fehlende Texte kommen dort auf Englisch. */
+    fun systemLanguageAll(): String = Locale.getDefault().language.let { l -> if (l in I18nExtra.CODES) l else systemLanguage() }
 
     fun choose(code: String) {
         lang = code
         sp?.edit()?.putString("language", code)?.apply()
+        onChosen?.invoke(code)
     }
 
-    fun name(code: String = lang) = LANGUAGES.first { it.first == code }.second
+    fun name(code: String = lang) = LANGUAGES.firstOrNull { it.first == code }?.second ?: Locale(code).getDisplayLanguage(Locale(code))
 
     fun tr(de: String): String {
         if (lang == "de") return de
         val i = ORDER.indexOf(lang)
+        if (i < 0) {
+            val x = I18nExtra.CODES.indexOf(lang)
+            return (if (x >= 0) I18nExtra.T[de]?.getOrNull(x) else null) ?: T[de]?.getOrNull(0) ?: de
+        }
         return T[de]?.getOrNull(i) ?: de
     }
 
@@ -53,7 +69,7 @@ object I18n {
     private val T: Map<String, Array<String>> = mapOf(
         // Eingebauter Player (1.2)
         "Ausgang" to t("Output", "Wyjście", "Uscita", "Sortie", "Salida"),
-        "Automatisch (wie der Fernseher)" to t("Automatic (like the TV)", "Automatycznie (jak telewizor)", "Automatico (come il TV)", "Automatique (comme le téléviseur)", "Automático (como el TV)"),
+        "Automatisch (wie TV)" to t("Automatic (like the TV)", "Automatycznie (jak telewizor)", "Automatico (come il TV)", "Automatique (comme la TV)", "Automático (como el TV)"),
         "Dieses Plex-Konto hat kein Plex Home – es gibt nur einen Benutzer." to t("This Plex account has no Plex Home – there is only one user.", "To konto Plex nie ma Plex Home – jest tylko jeden użytkownik.", "Questo account Plex non ha Plex Home – c'è un solo utente.", "Ce compte Plex n'a pas Plex Home – il n'y a qu'un utilisateur.", "Esta cuenta de Plex no tiene Plex Home: solo hay un usuario."),
         "Falsche PIN." to t("Wrong PIN.", "Błędny PIN.", "PIN errato.", "PIN incorrect.", "PIN incorrecto."),
         "Gilt für den Android-Player; mpv nutzt den Ausgang des Fernsehers" to t("Applies to the Android player; mpv uses the TV's output", "Dotyczy odtwarzacza Android; mpv używa wyjścia telewizora", "Vale per il player Android; mpv usa l'uscita del TV", "S'applique au lecteur Android ; mpv utilise la sortie du téléviseur", "Se aplica al reproductor Android; mpv usa la salida del TV"),
@@ -86,7 +102,7 @@ object I18n {
         "Noch nichts auf der Watchlist. Auf der Seite eines Films oder einer Serie „Watchlist“ wählen." to t("Nothing on your watchlist yet. Choose “Watchlist” on a movie or show page.", "Lista jest pusta. Wybierz „Watchlist” na stronie filmu lub serialu.", "Ancora niente nella watchlist. Scegli «Watchlist» nella pagina di un film o di una serie.", "Rien dans la watchlist pour l'instant. Choisis « Watchlist » sur la page d'un film ou d'une série.", "Aún no hay nada en la lista. Elige «Watchlist» en la página de una película o serie."),
         "Nur Amoenus-Player (empfohlen)" to t("Amoenus player only (recommended)", "Tylko odtwarzacz Amoenus (zalecane)", "Solo player Amoenus (consigliato)", "Lecteur Amoenus uniquement (recommandé)", "Solo reproductor Amoenus (recomendado)"),
         "Player-Auswahl" to t("Player choice", "Wybór odtwarzacza", "Scelta del player", "Choix du lecteur", "Elección de reproductor"),
-        "Plex Player" to t("Plex Player", "Plex Player", "Plex Player", "Plex Player", "Plex Player"),
+        "Amoenus Kino" to t("Amoenus Kino", "Amoenus Kino", "Amoenus Kino", "Amoenus Kino", "Amoenus Kino"),
         "Spielt die Originaldatei vom Server" to t("Plays the original file from the server", "Odtwarza oryginalny plik z serwera", "Riproduce il file originale dal server", "Lit le fichier original du serveur", "Reproduce el archivo original del servidor"),
         "Vorspann immer ansehen" to t("Always watch the intro", "Zawsze oglądaj czołówkę", "Guarda sempre l'intro", "Toujours regarder l'intro", "Ver siempre la intro"),
         "Vorspann ohne Nachfrage überspringen" to t("Skip the intro without asking", "Pomijaj czołówkę bez pytania", "Salta l'intro senza chiedere", "Passer l'intro sans demander", "Saltar la intro sin preguntar"),
@@ -157,6 +173,26 @@ object I18n {
         "Wiedergabe" to t("Playback", "Odtwarzanie", "Riproduzione", "Lecture", "Reproducción"),
         "Zoom  ◀ ▶" to t("Zoom  ◀ ▶", "Powiększenie  ◀ ▶", "Zoom  ◀ ▶", "Zoom  ◀ ▶", "Zoom  ◀ ▶"),
         "Zuletzt hinzugefügt" to t("Recently added", "Ostatnio dodane", "Aggiunti di recente", "Ajouts récents", "Añadido recientemente"),
+        // Menüfenster nach langem OK und Dateiinfo
+        "Ansehen" to t("Watch", "Oglądaj", "Guarda", "Regarder", "Ver"),
+        "Als gesehen markieren" to t("Mark as watched", "Oznacz jako obejrzane", "Segna come visto", "Marquer comme vu", "Marcar como visto"),
+        "Als ungesehen markieren" to t("Mark as unwatched", "Oznacz jako nieobejrzane", "Segna come non visto", "Marquer comme non vu", "Marcar como no visto"),
+        "Zur Watchlist hinzufügen" to t("Add to Watchlist", "Dodaj do Watchlist", "Aggiungi alla Watchlist", "Ajouter à la Watchlist", "Añadir a la Watchlist"),
+        "Von der Watchlist entfernen" to t("Remove from Watchlist", "Usuń z Watchlist", "Rimuovi dalla Watchlist", "Retirer de la Watchlist", "Quitar de la Watchlist"),
+        "Serie auf die Watchlist setzen" to t("Add series to Watchlist", "Dodaj serial do Watchlist", "Aggiungi serie alla Watchlist", "Ajouter la série à la Watchlist", "Añadir la serie a la Watchlist"),
+        "Serie von Watchlist entfernen" to t("Remove series from Watchlist", "Usuń serial z Watchlist", "Rimuovi serie dalla Watchlist", "Retirer la série de la Watchlist", "Quitar la serie de la Watchlist"),
+        "Dateiinfo" to t("File info", "Informacje o pliku", "Info file", "Infos fichier", "Información del archivo"),
+        "Mediathek" to t("Library", "Biblioteka", "Libreria", "Médiathèque", "Biblioteca"),
+        "Dauer" to t("Duration", "Czas trwania", "Durata", "Durée", "Duración"),
+        "Größe" to t("Size", "Rozmiar", "Dimensione", "Taille", "Tamaño"),
+        "Bitrate" to t("Bitrate", "Przepływność", "Bitrate", "Débit", "Tasa de bits"),
+        "Teile" to t("Parts", "Części", "Parti", "Parties", "Partes"),
+        "Videospuren" to t("Video tracks", "Ścieżki wideo", "Tracce video", "Pistes vidéo", "Pistas de vídeo"),
+        "Tonspuren" to t("Audio tracks", "Ścieżki dźwiękowe", "Tracce audio", "Pistes audio", "Pistas de audio"),
+        "extern" to t("external", "zewnętrzne", "esterno", "externe", "externo"),
+        "Lädt …" to t("Loading …", "Ładowanie …", "Caricamento …", "Chargement …", "Cargando …"),
+        "Mehr" to t("More", "Więcej", "Altro", "Plus", "Más"),
+        "OK" to t("OK", "OK", "OK", "OK", "Aceptar"),
         "Dieser Titel hat keine Kapitel." to t("This title has no chapters.", "Ten tytuł nie ma rozdziałów.", "Questo titolo non ha capitoli.", "Ce titre n’a pas de chapitres.", "Este título no tiene capítulos."),
         "Zum Launcher zurück?" to t("Back to the launcher?", "Wrócić do launchera?", "Tornare al launcher?", "Revenir au lanceur ?", "¿Volver al launcher?"),
         "Die Mediatheken werden verlassen." to t("This will leave the libraries.", "Biblioteki zostaną zamknięte.", "Le librerie verranno chiuse.", "Les médiathèques seront quittées.", "Se saldrá de las bibliotecas."),
@@ -218,7 +254,7 @@ object I18n {
         "Grundlage: eingetragene Werte." to t("Based on: entered values.", "Podstawa: wpisane wartości.", "Base: valori inseriti.", "Base : valeurs saisies.", "Base: valores introducidos."),
         "Entwickelt von %s" to t("Developed by %s", "Autor: %s", "Sviluppato da %s", "Développé par %s", "Desarrollado por %s"),
         "Mediatheken mit eigenem Plex-Player" to t("Libraries with built-in Plex player", "Biblioteki z wbudowanym odtwarzaczem Plex", "Librerie con player Plex integrato", "Médiathèques avec lecteur Plex intégré", "Bibliotecas con reproductor Plex integrado"),
-        "Plex Player: Neu bei Plex und Plex Weiterschauen" to t("Plex Player: New on Plex and Continue Watching", "Plex Player: Nowe w Plex i Kontynuuj oglądanie", "Plex Player: Novità su Plex e Continua a guardare", "Plex Player : Nouveautés Plex et Reprendre", "Plex Player: Novedades de Plex y Seguir viendo"),
+        "Amoenus Kino: Neu bei Plex und Plex Weiterschauen" to t("Amoenus Kino: New on Plex and Continue Watching", "Amoenus Kino: Nowe w Plex i Kontynuuj oglądanie", "Amoenus Kino: Novità su Plex e Continua a guardare", "Amoenus Kino : Nouveautés Plex et Reprendre", "Amoenus Kino: Novedades de Plex y Seguir viendo"),
         "Verlauf" to t("History", "Historia", "Cronologia", "Historique", "Historial"),
         "Zuletzt geschaut von %s" to t("Recently watched by %s", "Ostatnio oglądane przez %s", "Visti di recente da %s", "Vu récemment par %s", "Visto recientemente por %s"),
         "Der Verlauf konnte nicht geladen werden." to t("The history could not be loaded.", "Nie udało się wczytać historii.", "Impossibile caricare la cronologia.", "Impossible de charger l'historique.", "No se pudo cargar el historial."),
@@ -250,6 +286,16 @@ object I18n {
         "Direct Stream" to t("Direct Stream", "Direct Stream", "Direct Stream", "Direct Stream", "Direct Stream"),
         "Lokal" to t("Local", "Lokalnie", "Locale", "Local", "Local"),
         "Fernzugriff" to t("Remote", "Zdalnie", "Remoto", "À distance", "Remoto"),
+        "Von vorn abspielen" to t("Play from start", "Odtwórz od początku", "Riproduci dall'inizio", "Lire depuis le début", "Reproducir desde el inicio"),
+        "Aus Weiterschauen entfernen" to t("Remove from Continue", "Usuń z Kontynuuj", "Rimuovi da Continua", "Retirer de Reprendre", "Quitar de Seguir viendo"),
+        "Trailer · YouTube" to t("Trailer · YouTube", "Zwiastun · YouTube", "Trailer · YouTube", "Bande-annonce · YouTube", "Tráiler · YouTube"),
+        "Noch nichts angefangen. Mit ◀ öffnest du die Quellen." to t("Nothing started yet. Press ◀ to open your sources.", "Nic jeszcze nie rozpoczęto. ◀ otwiera źródła.", "Ancora niente iniziato. Premi ◀ per aprire le sorgenti.", "Rien de commencé. ◀ ouvre les sources.", "Nada empezado todavía. Pulsa ◀ para abrir las fuentes."),
+        "Nicht verbunden" to t("Not connected", "Nie połączono", "Non connesso", "Non connecté", "No conectado"),
+        "USB und Netzwerkfreigaben" to t("USB and network shares", "USB i udziały sieciowe", "USB e condivisioni di rete", "USB et partages réseau", "USB y recursos de red"),
+        "Nicht installiert" to t("Not installed", "Nie zainstalowano", "Non installato", "Non installé", "No instalado"),
+        "Im Launcher eingebaut" to t("Built into the launcher", "Wbudowany w launcher", "Integrato nel launcher", "Intégré au lanceur", "Integrado en el launcher"),
+        "Play Me wird verlassen." to t("Play Me will be closed.", "Play Me zostanie zamknięte.", "Play Me verrà chiuso.", "Play Me sera fermé.", "Play Me se cerrará."),
+        "Datenfluss" to t("Data flow", "Przepływ danych", "Flusso dati", "Flux de données", "Flujo de datos"),
         "Datenfluss vom Server" to t("Data from the server", "Dane z serwera", "Dati dal server", "Données du serveur", "Datos del servidor"),
         "Gerade" to t("Now", "Teraz", "Adesso", "Maintenant", "Ahora"),
         "Film-Bitrate (gestrichelt)" to t("Movie bitrate (dashed)", "Bitrate filmu (przerywana)", "Bitrate del film (tratteggiato)", "Débit du film (pointillés)", "Bitrate de la película (discontinua)"),
@@ -295,7 +341,46 @@ object I18n {
         "Apps" to t("Apps", "Aplikacje", "App", "Applications", "Aplicaciones"),
         "Interface" to t("Interface", "Interfejs", "Interfaccia", "Interface", "Interfaz"),
         "Sprache" to t("Language", "Język", "Lingua", "Langue", "Idioma"),
-        "TV-Einstellungen" to t("TV settings", "Ustawienia TV", "Impostazioni TV", "Paramètres TV", "Ajustes de TV"),
+        "Trailer" to t("Trailer", "Zwiastun", "Trailer", "Bande-annonce", "Tráiler"),
+        "Plex-Trailer" to t("Plex trailer", "Zwiastun Plex", "Trailer Plex", "Bande-annonce Plex", "Tráiler de Plex"),
+        "YouTube" to t("YouTube", "YouTube", "YouTube", "YouTube", "YouTube"),
+        "im Player" to t("in player", "w odtwarzaczu", "nel player", "dans le lecteur", "en el reproductor"),
+        "Suche öffnen" to t("Open search", "Otwórz wyszukiwanie", "Apri ricerca", "Ouvrir la recherche", "Abrir búsqueda"),
+        "Plex hat zu diesem Titel keinen Trailer." to t("Plex has no trailer for this title.", "Plex nie ma zwiastuna tego tytułu.", "Plex non ha un trailer per questo titolo.", "Plex n'a pas de bande-annonce pour ce titre.", "Plex no tiene tráiler para este título."),
+        "Play Me" to t("Play Me", "Play Me", "Play Me", "Play Me", "Play Me"),
+        "1 Freigabe" to t("1 share", "1 udział", "1 condivisione", "1 partage", "1 recurso compartido"),
+        "%d Freigaben" to t("%d shares", "%d udziałów", "%d condivisioni", "%d partages", "%d recursos"),
+        "nicht verbunden" to t("not connected", "nie podłączono", "non collegato", "non connecté", "no conectado"),
+        "noch %d Min" to t("%d min left", "jeszcze %d min", "ancora %d min", "encore %d min", "quedan %d min"),
+        "Quellen" to t("Sources", "Źródła", "Sorgenti", "Sources", "Fuentes"),
+        "%s frei" to t("%s free", "%s wolne", "%s liberi", "%s libres", "%s libres"),
+        "Freigabe hinzufügen" to t("Add share", "Dodaj udział", "Aggiungi condivisione", "Ajouter un partage", "Añadir recurso"),
+        "Stecke einen USB-Stick oder eine Festplatte ein – oder füge eine Netzwerkfreigabe hinzu." to t("Plug in a USB stick or hard drive – or add a network share.", "Podłącz pendrive lub dysk – albo dodaj udział sieciowy.", "Collega una chiavetta o un disco USB – oppure aggiungi una condivisione di rete.", "Branchez une clé ou un disque USB – ou ajoutez un partage réseau.", "Conecta un USB o un disco – o añade un recurso de red."),
+        "Steuerkreuz: navigieren  •  OK: öffnen  •  Zurück: zurück" to t("D-pad: navigate  •  OK: open  •  Back: back", "Strzałki: nawigacja  •  OK: otwórz  •  Wstecz: wstecz", "Frecce: naviga  •  OK: apri  •  Indietro: indietro", "Flèches : naviguer  •  OK : ouvrir  •  Retour : retour", "Flechas: navegar  •  OK: abrir  •  Atrás: atrás"),
+        "Quelle entfernen?" to t("Remove source?", "Usunąć źródło?", "Rimuovere la sorgente?", "Supprimer la source ?", "¿Quitar la fuente?"),
+        "Entfernen" to t("Remove", "Usuń", "Rimuovi", "Supprimer", "Quitar"),
+        "Ordner lässt sich nicht öffnen: %s" to t("Can't open folder: %s", "Nie można otworzyć folderu: %s", "Impossibile aprire la cartella: %s", "Impossible d'ouvrir le dossier : %s", "No se puede abrir la carpeta: %s"),
+        "Liste" to t("List", "Lista", "Elenco", "Liste", "Lista"),
+        "Raster" to t("Grid", "Siatka", "Griglia", "Grille", "Cuadrícula"),
+        "Keine Videos in diesem Ordner." to t("No videos in this folder.", "Brak filmów w tym folderze.", "Nessun video in questa cartella.", "Aucune vidéo dans ce dossier.", "No hay vídeos en esta carpeta."),
+        "Ordner" to t("Folder", "Folder", "Cartella", "Dossier", "Carpeta"),
+        "OK: abspielen  •  OK 1 s: von vorn" to t("OK: play  •  OK 1 s: from start", "OK: odtwórz  •  OK 1 s: od początku", "OK: riproduci  •  OK 1 s: dall'inizio", "OK : lire  •  OK 1 s : depuis le début", "OK: reproducir  •  OK 1 s: desde el inicio"),
+        "Untertitel: %d Datei(en)" to t("Subtitles: %d file(s)", "Napisy: %d plik(i)", "Sottotitoli: %d file", "Sous-titres : %d fichier(s)", "Subtítulos: %d archivo(s)"),
+        "Im Netzwerk gefunden" to t("Found on the network", "Znalezione w sieci", "Trovati in rete", "Trouvés sur le réseau", "Encontrados en la red"),
+        "Adresse von Hand eingeben …" to t("Enter address manually …", "Wpisz adres ręcznie …", "Inserisci indirizzo a mano …", "Saisir l'adresse …", "Introducir dirección …"),
+        "Anmeldung – für Gastzugang leer lassen" to t("Sign-in – leave empty for guest access", "Logowanie – puste dla gościa", "Accesso – vuoto per ospite", "Connexion – vide pour invité", "Acceso – vacío para invitado"),
+        "Adresse, z. B. 192.168.1.10" to t("Address, e.g. 192.168.1.10", "Adres, np. 192.168.1.10", "Indirizzo, es. 192.168.1.10", "Adresse, p. ex. 192.168.1.10", "Dirección, p. ej. 192.168.1.10"),
+        "Passwort" to t("Password", "Hasło", "Password", "Mot de passe", "Contraseña"),
+        "Verbinden" to t("Connect", "Połącz", "Connetti", "Connecter", "Conectar"),
+        "Freigabe wählen" to t("Choose share", "Wybierz udział", "Scegli condivisione", "Choisir le partage", "Elegir recurso"),
+        "Keine Freigaben gefunden." to t("No shares found.", "Nie znaleziono udziałów.", "Nessuna condivisione trovata.", "Aucun partage trouvé.", "No se encontraron recursos."),
+        "Keine Verbindung: %s" to t("No connection: %s", "Brak połączenia: %s", "Nessuna connessione: %s", "Pas de connexion : %s", "Sin conexión: %s"),
+        "Passwörter werden verschlüsselt auf dem Gerät gespeichert." to t("Passwords are stored encrypted on the device.", "Hasła są zapisywane zaszyfrowane na urządzeniu.", "Le password sono salvate cifrate sul dispositivo.", "Les mots de passe sont stockés chiffrés sur l'appareil.", "Las contraseñas se guardan cifradas en el dispositivo."),
+        "Für dich" to t("For you", "Dla ciebie", "Per te", "Pour vous", "Para ti"),
+        "Weil du „%s“ gesehen hast" to t("Because you watched “%s”", "Bo obejrzałeś „%s”", "Perché hai visto “%s”", "Parce que vous avez vu « %s »", "Porque viste «%s»"),
+        "Mehr aus „%s“" to t("More %s", "Więcej: %s", "Altro: %s", "Plus de %s", "Más de %s"),
+        "Noch keine persönlichen Empfehlungen. Schau ein paar Titel – dann lernt die Mediathek deinen Geschmack." to t("No personal recommendations yet. Watch a few titles and the library will learn your taste.", "Brak jeszcze osobistych rekomendacji. Obejrzyj kilka tytułów, a biblioteka pozna twój gust.", "Nessun consiglio personale ancora. Guarda qualche titolo e la libreria imparerà i tuoi gusti.", "Pas encore de recommandations personnelles. Regardez quelques titres et la médiathèque apprendra vos goûts.", "Aún no hay recomendaciones personales. Mira algunos títulos y la biblioteca aprenderá tus gustos."),
+        "Geräteeinstellungen" to t("Device settings", "Ustawienia urządzenia", "Impostazioni dispositivo", "Paramètres de l'appareil", "Ajustes del dispositivo"),
         "Home-Taste" to t("Home button", "Przycisk Home", "Tasto Home", "Bouton Accueil", "Botón de inicio"),
         "Monochrome Apps" to t("Monochrome apps", "Aplikacje monochromatyczne", "App monocromatiche", "Applications monochromes", "Aplicaciones monocromas"),
         "Favoriten-Anzahl" to t("Number of favorites", "Liczba ulubionych", "Numero di preferiti", "Nombre de favoris", "Número de favoritos"),
@@ -396,6 +481,14 @@ object I18n {
         "✓ Eingerichtet: Die Bedienungshilfe leitet die Home-Taste zu Amoenus." to t("✓ Set up: the accessibility service sends the home button to Amoenus.", "✓ Skonfigurowano: ułatwienie dostępu kieruje przycisk Home do Amoenus.", "✓ Configurato: il servizio di accessibilità indirizza il tasto Home ad Amoenus.", "✓ Configuré : le service d'accessibilité redirige le bouton Accueil vers Amoenus.", "✓ Configurado: el servicio de accesibilidad envía el botón de inicio a Amoenus."),
         "Manche Boxen (z. B. Xiaomi Mi Box) haben keine Seite für Bedienungshilfen. " to t("Some boxes (e.g. Xiaomi Mi Box) have no accessibility page. ", "Niektóre przystawki (np. Xiaomi Mi Box) nie mają strony ułatwień dostępu. ", "Alcuni box (es. Xiaomi Mi Box) non hanno la pagina di accessibilità. ", "Certains boîtiers (p. ex. Xiaomi Mi Box) n'ont pas de page d'accessibilité. ", "Algunos dispositivos (p. ej. Xiaomi Mi Box) no tienen página de accesibilidad. "),
         "Dann einmalig vom Computer per ADB einschalten:" to t("Then enable it once from a computer via ADB:", "Wtedy włącz jednorazowo z komputera przez ADB:", "In tal caso attivalo una volta dal computer tramite ADB:", "Activez-le alors une fois depuis un ordinateur via ADB :", "Actívalo entonces una vez desde un ordenador por ADB:"),
+        "Bedienungshilfe für die Home-Taste" to t("Accessibility service for the Home button", "Ułatwienie dostępu dla przycisku Home", "Servizio di accessibilità per il tasto Home", "Service d'accessibilité pour le bouton Accueil", "Servicio de accesibilidad para el botón de inicio"),
+        "Amoenus nutzt die Bedienungshilfen von Android (Accessibility Service), damit die Home-Taste der Fernbedienung Amoenus öffnet – auch auf Geräten, bei denen man den Standard-Launcher nicht ändern kann." to t("Amoenus uses Android's accessibility features (Accessibility Service) so that the remote's Home button opens Amoenus – even on devices where the default launcher cannot be changed.", "Amoenus korzysta z ułatwień dostępu Androida (Accessibility Service), aby przycisk Home na pilocie otwierał Amoenus – także na urządzeniach, na których nie można zmienić domyślnego launchera.", "Amoenus usa i servizi di accessibilità di Android (Accessibility Service) perché il tasto Home del telecomando apra Amoenus, anche sui dispositivi in cui non si può cambiare il launcher predefinito.", "Amoenus utilise l'accessibilité d'Android (Accessibility Service) pour que le bouton Accueil de la télécommande ouvre Amoenus, même sur les appareils où le launcher par défaut ne peut pas être changé.", "Amoenus usa la accesibilidad de Android (Accessibility Service) para que el botón de inicio del mando abra Amoenus, incluso en dispositivos donde no se puede cambiar el launcher predeterminado."),
+        "Dafür erkennt der Dienst nur die Home-Taste und die „Alle Apps“-Taste sowie, ob gerade der Original-Launcher im Vordergrund ist." to t("For this, the service only detects the Home and All apps buttons and whether the original launcher is currently in front.", "W tym celu usługa rozpoznaje tylko przycisk Home i „Wszystkie aplikacje” oraz to, czy na wierzchu jest oryginalny launcher.", "Per questo il servizio rileva solo il tasto Home e il tasto “Tutte le app” e se in primo piano c'è il launcher originale.", "Pour cela, le service détecte uniquement les boutons Accueil et « Toutes les applis » et si le launcher d'origine est au premier plan.", "Para ello, el servicio solo detecta el botón de inicio y el de «Todas las apps» y si el launcher original está en primer plano."),
+        "Er liest keine Bildschirminhalte und keine anderen Tasten oder Eingaben. Es wird nichts gespeichert und nichts weitergegeben." to t("It does not read screen content or any other buttons or input. Nothing is stored and nothing is shared.", "Nie odczytuje zawartości ekranu ani innych przycisków czy danych. Nic nie jest zapisywane ani przekazywane.", "Non legge i contenuti dello schermo né altri tasti o input. Nulla viene salvato né condiviso.", "Il ne lit ni le contenu de l'écran ni d'autres boutons ou saisies. Rien n'est enregistré ni partagé.", "No lee el contenido de la pantalla ni otros botones o entradas. No se guarda ni se comparte nada."),
+        "Die Funktion ist freiwillig. Du kannst sie in den Bedienungshilfen jederzeit wieder ausschalten." to t("This feature is optional. You can turn it off again in the accessibility settings at any time.", "Ta funkcja jest dobrowolna. Możesz ją w każdej chwili wyłączyć w ułatwieniach dostępu.", "La funzione è facoltativa. Puoi disattivarla in qualsiasi momento nelle impostazioni di accessibilità.", "Cette fonction est facultative. Vous pouvez la désactiver à tout moment dans les paramètres d'accessibilité.", "Esta función es opcional. Puedes desactivarla en cualquier momento en los ajustes de accesibilidad."),
+        "Nach „Zustimmen“ öffnen sich die Bedienungshilfen. Dort „Amoenus Home-Taste“ einschalten." to t("After “Agree” the accessibility settings open. Turn on “Amoenus Home button” there.", "Po „Zgadzam się” otworzą się ułatwienia dostępu. Włącz tam „Amoenus Home”.", "Dopo “Accetto” si aprono le impostazioni di accessibilità. Attiva lì “Tasto Home Amoenus”.", "Après « Accepter », les paramètres d'accessibilité s'ouvrent. Activez-y « Bouton Accueil Amoenus ».", "Tras «Aceptar» se abren los ajustes de accesibilidad. Activa allí «Botón de inicio de Amoenus»."),
+        "Zustimmen" to t("Agree", "Zgadzam się", "Accetto", "Accepter", "Aceptar"),
+        "Ablehnen" to t("Decline", "Odrzuć", "Rifiuta", "Refuser", "Rechazar"),
         // Neu in 1.0.8: Info, Benutzer, Plex-Anmeldung
         "Info" to t("Info", "Informacje", "Info", "Infos", "Información"),
         "lateinisch für „lieblich, anmutig“" to t("Latin for “lovely, graceful”", "po łacinie „uroczy, wdzięczny”", "in latino “ameno, leggiadro”", "« charmant, gracieux » en latin", "en latín «agradable, grácil»"),
@@ -411,21 +504,6 @@ object I18n {
         "Eingänge wie HDMI und Antenne" to t("Inputs like HDMI and antenna", "Wejścia takie jak HDMI i antena", "Ingressi come HDMI e antenna", "Entrées comme HDMI et antenne", "Entradas como HDMI y antena"),
         "Sechs Sprachen · ohne Werbung, ohne Datensammeln" to t("Six languages · no ads, no data collection", "Sześć języków · bez reklam, bez zbierania danych", "Sei lingue · senza pubblicità, senza raccolta dati", "Six langues · sans pub, sans collecte de données", "Seis idiomas · sin anuncios, sin recopilar datos"),
         "Viel Freude beim Schauen!" to t("Enjoy watching!", "Miłego oglądania!", "Buona visione!", "Bon visionnage !", "¡Que lo disfrutes!"),
-        "Trinkgeld geben" to t("Leave a tip", "Daj napiwek", "Lascia una mancia", "Laisser un pourboire", "Dejar una propina"),
-        "Amoenus ist kostenlos und bleibt es auch. Wenn er dir gefällt, freue ich mich über ein kleines Trinkgeld." to t("Amoenus is free and will stay free. If you like it, I'd be happy about a small tip.", "Amoenus jest darmowy i taki pozostanie. Jeśli ci się podoba, ucieszę się z małego napiwku.", "Amoenus è gratuito e lo resterà. Se ti piace, una piccola mancia mi farebbe piacere.", "Amoenus est gratuit et le restera. S'il vous plaît, un petit pourboire me ferait plaisir.", "Amoenus es gratis y lo seguirá siendo. Si te gusta, me alegrará una pequeña propina."),
-        "Freiwillig – schaltet keine zusätzlichen Funktionen frei." to t("Voluntary – does not unlock any extra features.", "Dobrowolnie – nie odblokowuje żadnych dodatkowych funkcji.", "Facoltativa – non sblocca funzioni aggiuntive.", "Facultatif – ne débloque aucune fonction supplémentaire.", "Voluntaria – no desbloquea funciones adicionales."),
-        "Alle Funktionen sind für alle gleich." to t("All features are the same for everyone.", "Wszystkie funkcje są takie same dla wszystkich.", "Tutte le funzioni sono uguali per tutti.", "Toutes les fonctions sont les mêmes pour tous.", "Todas las funciones son iguales para todos."),
-        "Trinkgeld ist in dieser Version noch nicht verfügbar." to t("Tips are not available in this version yet.", "Napiwki nie są jeszcze dostępne w tej wersji.", "Le mance non sono ancora disponibili in questa versione.", "Les pourboires ne sont pas encore disponibles dans cette version.", "Las propinas aún no están disponibles en esta versión."),
-        "Per PayPal – QR-Code mit dem Handy scannen" to t("Via PayPal – scan the QR code with your phone", "Przez PayPal – zeskanuj kod QR telefonem", "Con PayPal – scansiona il codice QR con il telefono", "Via PayPal – scannez le code QR avec votre téléphone", "Por PayPal – escanea el código QR con el móvil"),
-        "ein Kaffee" to t("a coffee", "kawa", "un caffè", "un café", "un café"),
-        "eine Pizza" to t("a pizza", "pizza", "una pizza", "une pizza", "una pizza"),
-        "ein Kinoabend" to t("a movie night", "wieczór w kinie", "una serata al cinema", "une soirée ciné", "una noche de cine"),
-        "Eigener Betrag" to t("Custom amount", "Własna kwota", "Importo libero", "Montant libre", "Importe propio"),
-        "selbst eintragen" to t("enter yourself", "wpisz sam", "inseriscilo tu", "à saisir", "introdúcelo tú"),
-        "Bitte in PayPal „Freunde und Familie“ wählen." to t("Please choose “Friends and Family” in PayPal.", "Wybierz w PayPal „Przyjaciele i rodzina”.", "In PayPal scegli “Amici e familiari”.", "Dans PayPal, choisissez « Amis et famille ».", "En PayPal, elige «Amigos y familiares»."),
-        "Danke, dass du Amoenus unterstützt!" to t("Thank you for supporting Amoenus!", "Dziękuję, że wspierasz Amoenus!", "Grazie per sostenere Amoenus!", "Merci de soutenir Amoenus !", "¡Gracias por apoyar Amoenus!"),
-        "%d € Trinkgeld" to t("€%d tip", "Napiwek %d €", "Mancia di %d €", "Pourboire de %d €", "Propina de %d €"),
-        "Mit der Handy-Kamera scannen – PayPal öffnet sich mit dem Betrag." to t("Scan with your phone camera – PayPal opens with the amount.", "Zeskanuj aparatem telefonu – PayPal otworzy się z kwotą.", "Scansiona con la fotocamera del telefono – PayPal si apre con l'importo.", "Scannez avec l'appareil photo du téléphone – PayPal s'ouvre avec le montant.", "Escanea con la cámara del móvil – PayPal se abre con el importe."),
         "PIN für %s" to t("PIN for %s", "PIN dla %s", "PIN per %s", "Code PIN pour %s", "PIN para %s"),
         "PIN festlegen" to t("Set PIN", "Ustaw PIN", "Imposta PIN", "Définir le code PIN", "Establecer PIN"),
         "Benutzer" to t("Users", "Użytkownicy", "Utenti", "Utilisateurs", "Usuarios"),
@@ -485,6 +563,37 @@ object I18n {
         "Als Hauptnutzer" to t("As main user", "Jako główny użytkownik", "Come utente principale", "En tant qu'utilisateur principal", "Como usuario principal"),
         "Ein Profil für alle, Benutzer später unter Einstellungen" to t("One profile for everyone, users later in Settings", "Jeden profil dla wszystkich, użytkownicy później w Ustawieniach", "Un profilo per tutti, utenti più tardi nelle Impostazioni", "Un profil pour tous, utilisateurs plus tard dans les Réglages", "Un perfil para todos, usuarios más tarde en Ajustes"),
         "Das kannst du jederzeit unter Einstellungen › Benutzer ändern." to t("You can change this any time under Settings › Users.", "Możesz to zmienić w każdej chwili w Ustawienia › Użytkownicy.", "Puoi cambiarlo in qualsiasi momento in Impostazioni › Utenti.", "Vous pouvez modifier cela à tout moment dans Réglages › Utilisateurs.", "Puedes cambiarlo en cualquier momento en Ajustes › Usuarios."),
+        // Play Me: Musik, Suche, NFS und DLNA
+        "Alle abspielen" to t("Play all", "Odtwórz wszystko", "Riproduci tutto", "Tout lire", "Reproducir todo"),
+        "Zufällig" to t("Shuffle", "Losowo", "Casuale", "Aléatoire", "Aleatorio"),
+        "Als Nächstes: %s" to t("Up next: %s", "Następnie: %s", "A seguire: %s", "Ensuite : %s", "A continuación: %s"),
+        "Auf dem Balken ◀ ▶ 10 Sekunden · Stopp beendet" to t("On the bar ◀ ▶ 10 seconds · Stop ends", "Na pasku ◀ ▶ 10 sekund · Stop kończy", "Sulla barra ◀ ▶ 10 secondi · Stop termina", "Sur la barre ◀ ▶ 10 secondes · Stop arrête", "En la barra ◀ ▶ 10 segundos · Stop termina"),
+        "Quelle entfernen" to t("Remove source", "Usuń źródło", "Rimuovi sorgente", "Supprimer la source", "Quitar fuente"),
+        "Pause" to t("Paused", "Pauza", "In pausa", "En pause", "En pausa"),
+        "Musik" to t("Music", "Muzyka", "Musica", "Musique", "Música"),
+        "%d Treffer" to t("%d results", "%d wyników", "%d risultati", "%d résultats", "%d resultados"),
+        "Film, Interpret, Album oder Ordner" to t("Movie, artist, album or folder", "Film, wykonawca, album lub folder", "Film, artista, album o cartella", "Film, artiste, album ou dossier", "Película, artista, álbum o carpeta"),
+        "Nichts gefunden. Neue Freigaben werden im Hintergrund eingelesen – kurz warten." to t("Nothing found. New shares are being indexed in the background – please wait a moment.", "Nic nie znaleziono. Nowe udziały są indeksowane w tle – chwilę poczekaj.", "Nessun risultato. Le nuove condivisioni vengono indicizzate in background – attendi un momento.", "Aucun résultat. Les nouveaux partages sont indexés en arrière-plan – patientez un instant.", "Nada encontrado. Los recursos nuevos se indexan en segundo plano; espera un momento."),
+        "Keine Videos oder Musik in diesem Ordner." to t("No videos or music in this folder.", "Brak filmów i muzyki w tym folderze.", "Nessun video o musica in questa cartella.", "Aucune vidéo ni musique dans ce dossier.", "No hay vídeos ni música en esta carpeta."),
+        "Medienserver gefunden" to t("Media servers found", "Znalezione serwery multimediów", "Server multimediali trovati", "Serveurs multimédias trouvés", "Servidores multimedia encontrados"),
+        "Keine Medienserver gefunden." to t("No media servers found.", "Nie znaleziono serwerów multimediów.", "Nessun server multimediale trovato.", "Aucun serveur multimédia trouvé.", "No se encontraron servidores multimedia."),
+        "Wird von selbst gefunden – nichts eintippen" to t("Found automatically – nothing to type", "Wykrywane automatycznie – nic nie trzeba wpisywać", "Trovato automaticamente – niente da digitare", "Détecté automatiquement – rien à saisir", "Se detecta solo: no hay que escribir nada"),
+        "Linux · Unraid · NAS – ohne Passwort" to t("Linux · Unraid · NAS – no password", "Linux · Unraid · NAS – bez hasła", "Linux · Unraid · NAS – senza password", "Linux · Unraid · NAS – sans mot de passe", "Linux · Unraid · NAS – sin contraseña"),
+        "Windows · Samba · Benutzer und Passwort" to t("Windows · Samba · user and password", "Windows · Samba · użytkownik i hasło", "Windows · Samba · utente e password", "Windows · Samba · utilisateur et mot de passe", "Windows · Samba · usuario y contraseña"),
+        "NFS-Server und Freigabe-Pfad" to t("NFS server and export path", "Serwer NFS i ścieżka udziału", "Server NFS e percorso di condivisione", "Serveur NFS et chemin du partage", "Servidor NFS y ruta del recurso"),
+        "Pfad, z. B. /mnt/user/Medien – leer: Liste holen" to t("Path, e.g. /mnt/user/Media – empty: fetch list", "Ścieżka, np. /mnt/user/Media – puste: pobierz listę", "Percorso, es. /mnt/user/Media – vuoto: carica elenco", "Chemin, p. ex. /mnt/user/Media – vide : charger la liste", "Ruta, p. ej. /mnt/user/Media – vacío: obtener lista"),
+        "Keine NFS-Freigaben gefunden – ist NFS auf dem Server eingeschaltet?" to t("No NFS exports found – is NFS enabled on the server?", "Nie znaleziono udziałów NFS – czy NFS jest włączony na serwerze?", "Nessuna condivisione NFS trovata – NFS è attivo sul server?", "Aucun partage NFS trouvé – NFS est-il activé sur le serveur ?", "No se encontraron recursos NFS: ¿está NFS activado en el servidor?"),
+        "Über Play Me" to t("About Play Me", "O Play Me", "Informazioni su Play Me", "À propos de Play Me", "Acerca de Play Me"),
+        "Play Me spielt Filme und Musik von USB, SMB-, NFS- und DLNA-Freigaben – mit Weiterschauen, Vorschaubildern und Kapiteln." to t("Play Me plays movies and music from USB, SMB, NFS and DLNA shares – with continue watching, previews and chapters.", "Play Me odtwarza filmy i muzykę z USB oraz udziałów SMB, NFS i DLNA – z kontynuacją oglądania, podglądami i rozdziałami.", "Play Me riproduce film e musica da USB e condivisioni SMB, NFS e DLNA – con riprendi visione, anteprime e capitoli.", "Play Me lit films et musique depuis l'USB et les partages SMB, NFS et DLNA – avec reprise, aperçus et chapitres.", "Play Me reproduce películas y música desde USB y recursos SMB, NFS y DLNA, con seguir viendo, vistas previas y capítulos."),
+        "Entstanden, weil mir kein anderer Player gefallen hat oder so funktioniert hat, wie ich es wollte." to t("Made because no other player appealed to me or worked the way I wanted.", "Powstał, bo żaden inny odtwarzacz mi się nie podobał ani nie działał tak, jak chciałem.", "Nato perché nessun altro player mi piaceva o funzionava come volevo.", "Né parce qu'aucun autre lecteur ne me plaisait ou ne fonctionnait comme je le voulais.", "Nació porque ningún otro reproductor me gustaba ni funcionaba como yo quería."),
+        "Entwickelt von Lutor" to t("Developed by Lutor", "Stworzone przez Lutor", "Sviluppato da Lutor", "Développé par Lutor", "Desarrollado por Lutor"),
+        "Version %s" to t("Version %s", "Wersja %s", "Versione %s", "Version %s", "Versión %s"),
+        "USB-Sticks und Festplatten" to t("USB sticks and drives", "Pendrive'y i dyski USB", "Chiavette e dischi USB", "Clés et disques USB", "Memorias y discos USB"),
+        "Gelesen wird, was der Fernseher einbindet: FAT32 und exFAT fast überall, NTFS je nach Hersteller (auf vielen TVs nur lesen). Linux-Formate (ext4) und Apple-Formate (HFS+, APFS) bindet Android TV meist nicht ein. Für große Platten am besten exFAT mit GPT." to t("Whatever the TV mounts can be read: FAT32 and exFAT almost everywhere, NTFS depending on the maker (read-only on many TVs). Linux (ext4) and Apple formats (HFS+, APFS) are usually not mounted by Android TV. For large drives, exFAT with GPT works best.", "Odczytywane jest to, co montuje telewizor: FAT32 i exFAT prawie wszędzie, NTFS zależnie od producenta (często tylko odczyt). Formaty Linuksa (ext4) i Apple (HFS+, APFS) zwykle nie są montowane przez Android TV. Dla dużych dysków najlepiej exFAT z GPT.", "Si legge ciò che il TV monta: FAT32 ed exFAT quasi ovunque, NTFS secondo il produttore (spesso solo lettura). I formati Linux (ext4) e Apple (HFS+, APFS) di solito non vengono montati da Android TV. Per dischi grandi meglio exFAT con GPT.", "Tout ce que le téléviseur monte est lisible : FAT32 et exFAT presque partout, NTFS selon le fabricant (souvent en lecture seule). Les formats Linux (ext4) et Apple (HFS+, APFS) ne sont généralement pas montés par Android TV. Pour les gros disques, exFAT avec GPT est idéal.", "Se lee lo que el televisor monta: FAT32 y exFAT casi siempre, NTFS según el fabricante (a menudo solo lectura). Los formatos de Linux (ext4) y Apple (HFS+, APFS) no suelen montarse en Android TV. Para discos grandes, mejor exFAT con GPT."),
+        "Begonnene Filme dieser Quelle verschwinden auch aus „Weiterschauen“." to t("Started films from this source are also removed from “Continue watching”.", "Rozpoczęte filmy z tego źródła znikną też z „Oglądaj dalej”.", "I film iniziati da questa fonte spariscono anche da “Continua a guardare”.", "Les films commencés de cette source disparaissent aussi de « Reprendre ».", "Las películas empezadas de esta fuente también desaparecen de «Seguir viendo»."),
+        "Festplatte" to t("Drive", "Dysk", "Disco", "Disque", "Disco"),
+        "nicht angeschlossen" to t("not plugged in", "niepodłączony", "non collegato", "non branché", "no conectado"),
+        "Bitte „%s“ wieder anschließen." to t("Please plug “%s” back in.", "Podłącz ponownie „%s”.", "Ricollega “%s”.", "Rebranchez « %s ».", "Vuelve a conectar «%s»."),
     )
 }
 

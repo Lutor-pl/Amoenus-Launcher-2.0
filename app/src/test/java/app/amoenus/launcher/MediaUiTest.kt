@@ -33,6 +33,29 @@ import java.io.File
 
 /** Testdaten mit erfundenen Titeln – prüft die Mediatheken-Oberfläche ohne Plex-Server. */
 class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
+    /** Für Vorschauen: erfundene Schriftzug-Logos (bunter Text), nur für einige Titel. */
+    var logos = false
+    /** Für Vorschauen: Filme haben einen Plex-Trailer. */
+    var trailers = false
+    override suspend fun trailer(item: PlexMediaItem): String? = if (trailers && item.isMovie) "trailer-${item.ratingKey}" else null
+    var wideLogo = false
+    private val logoCache = HashMap<String, Bitmap?>()
+    override fun cachedLogo(item: PlexMediaItem): Bitmap? = if (logos) logoFor(item) else null
+    override suspend fun logo(item: PlexMediaItem): Bitmap? = cachedLogo(item)
+    private fun logoFor(item: PlexMediaItem): Bitmap? {
+        val name = if (item.isEpisode) item.grandparentTitle ?: return null else item.title
+        return logoCache.getOrPut(name) {
+            if (name !in setOf("Nordlicht", "Sturmnacht", "Kaltes Ufer", "Grauzone")) return@getOrPut null
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 120f; typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD_ITALIC) }
+            val t = if (wideLogo) name.uppercase() + " ÜBER DEM ALTEN HAFEN" else name.uppercase(); val w = p.measureText(t).toInt() + 40
+            Bitmap.createBitmap(w, 170, Bitmap.Config.ARGB_8888).also { b ->
+                p.shader = LinearGradient(0f, 20f, 0f, 150f, 0xFFFFE28A.toInt(), 0xFFE5A00D.toInt(), Shader.TileMode.CLAMP)
+                p.setShadowLayer(8f, 0f, 4f, 0xAA000000.toInt())
+                Canvas(b).drawText(t, 20f, 130f, p)
+            }
+        }
+    }
+
     var calls = mutableListOf<String>()
     var seasonCount = 3
     private fun item(k: String, type: String, title: String, extra: (PlexMediaItem) -> PlexMediaItem = { it }) = extra(PlexMediaItem(
@@ -56,7 +79,8 @@ class FakeSource(private val movieProgress: Boolean = true) : MediaSource {
     val unwatchedKeys = mutableSetOf<String>()
     override suspend fun continueWatching() = listOf(episode(2, 4), movies[1].copy(viewOffset = 50 * 60000L), episode(1, 6).copy(grandparentTitle = "Kaltes Ufer", viewOffset = 10 * 60000L))
         .filterNot { it.ratingKey in unwatchedKeys }
-    override suspend fun recentlyAdded(section: PlexSection, count: Int) = if (section.isShows) shows else movies.shuffled(java.util.Random(section.key.hashCode().toLong()))
+    val recentCounts = mutableListOf<Int>()
+    override suspend fun recentlyAdded(section: PlexSection, count: Int) = recentCounts.add(count).let { if (section.isShows) shows else movies.shuffled(java.util.Random(section.key.hashCode().toLong())) }
     override suspend fun inProgress(section: PlexSection) = if (section.isShows) listOf(episode(2, 4)) else if (movieProgress) listOf(movies[1].copy(viewOffset = 50 * 60000L), movies[5].copy(viewOffset = 20 * 60000L), movies[6].copy(viewOffset = 75 * 60000L)) else emptyList()
     override suspend fun recommendation(section: PlexSection) = (if (section.isShows) shows[1] else movies[2]).copy(openEpisodeRatingKey = "e1_1")
     override suspend fun page(section: PlexSection, start: Int, size: Int, sort: String, unwatched: Boolean, genre: String?): Pair<List<PlexMediaItem>, Int> {
@@ -133,6 +157,7 @@ class FakeImages : ImageSource {
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-xhdpi")
 @OptIn(ExperimentalTestApi::class)
 class MediaUiTest {
+    init { YoutubeForTests.on = true }
     @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     private val KEYS = mapOf("U" to Key.DirectionUp, "D" to Key.DirectionDown, "L" to Key.DirectionLeft, "R" to Key.DirectionRight, "OK" to Key.DirectionCenter, "BACK" to Key.Back)
@@ -161,6 +186,7 @@ class MediaUiTest {
     }
 
     private fun start(route: MediaRoute = MediaRoute.Home, source: FakeSource = FakeSource()): FakeSource {
+        ProgressBus.marks.clear()
         I18n.init(ApplicationProvider.getApplicationContext()); I18n.choose("de")
         rule.setContent {
             // Wie auf dem Fernseher: Bedienung per Fernbedienung (Tastatur-Modus), nicht per Touch
@@ -184,11 +210,41 @@ class MediaUiTest {
         start()
         rule.mainClock.advanceTimeBy(1000); rule.waitForIdle()
         println("FOCUS: " + rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().map { it.config.toString() })
-        println("WINDOWFOCUS: " + rule.activity.window.decorView.hasWindowFocus())
+        keys("D"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
         keys("OK")
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         assertTrue("OK auf Weiterschauen soll sofort weiterspielen: $played", played.any { it.second == -1L })
         assertTrue("Detailseite mit Fortsetzen fehlt", rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Fortsetzen")).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun forYouTab() {
+        start(MediaRoute.Section(PlexSection("2", "Filme UHD", "movie")))
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("92-mediathek-start-ohne-knopf")
+        rule.onNodeWithText("Empfehlungen").assertDoesNotExist()
+        keys("U"); keys("OK")
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("93-fuer-dich")
+        assertTrue("Für dich zeigt Empfehlung", rule.onAllNodes(androidx.compose.ui.test.hasText("Für dich", substring = true, ignoreCase = true)).fetchSemanticsNodes().size >= 2)
+        keys("D"); rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        shot("94-fuer-dich-reihe")
+        keys("BACK"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        shot("95-zurueck-start")
+        assertTrue("Zurück zur Startansicht", rule.onAllNodes(androidx.compose.ui.test.hasText("Empfehlung", substring = true, ignoreCase = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun homeStartsWithRecommendation() {
+        val src = start()
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        shot("90-start-empfehlung")
+        rule.onAllNodes(androidx.compose.ui.test.hasText("Empfehlung", substring = true, ignoreCase = true)).fetchSemanticsNodes().let { assertTrue("Empfehlung fehlt", it.isNotEmpty()) }
+        assertTrue("Fokus auf Info", rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Info")).fetchSemanticsNodes().isNotEmpty())
+        keys("D"); rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        shot("91-start-weiterschauen")
+        val first = kotlinx.coroutines.runBlocking { src.continueWatching().first() }
+        assertTrue("Oben steht jetzt der angefangene Titel", rule.onAllNodes(androidx.compose.ui.test.hasText(first.title)).fetchSemanticsNodes().size >= 1)
+        keys("U"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        assertTrue("Zurück auf Info", rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Info")).fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun sectionShows() {
@@ -217,6 +273,28 @@ class MediaUiTest {
         rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
         shot("49-filme-uhd-zurueck-empfehlung")
     }
+
+    private fun recentShowAll(sec: PlexSection, sort: String, shotName: String) {
+        val src = start(MediaRoute.Section(sec), FakeSource())
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        assertTrue("höchstens 20 Titel: ${src.recentCounts}", src.recentCounts.isNotEmpty() && src.recentCounts.all { it == 20 })
+        // ▼ bis in die Reihe „Zuletzt hinzugefügt“, dann ganz nach rechts
+        fun inRecent() = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top?.let { it > 600f } == true &&
+            rule.onAllNodes(androidx.compose.ui.test.hasText("Zuletzt hinzugefügt")).fetchSemanticsNodes().isNotEmpty()
+        repeat(4) { if (!inRecent()) { keys("D"); rule.mainClock.advanceTimeBy(500); rule.waitForIdle() } }
+        repeat(25) { keys("R") }
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot(shotName)
+        assertTrue("„Alle anzeigen“ am Ende (${sec.title})",
+            rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Alle anzeigen")).fetchSemanticsNodes().isNotEmpty())
+        keys("OK"); rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        assertTrue("Raster sortiert nach $sort: ${src.calls}", src.calls.any { it.startsWith("page 0 $sort ") })
+        rule.onNodeWithText("Zuletzt hinzugefügt in ${sec.title}").assertExists()
+        shot(shotName + "-raster")
+    }
+
+    @Test fun moviesRecentShowAll() = recentShowAll(PlexSection("4", "Filme UHD", "movie"), "addedAt:desc", "85-uhd-alle-anzeigen")
+    @Test fun showsRecentShowAll() = recentShowAll(PlexSection("1", "Serien", "show"), "episode.addedAt:desc", "86-serien-alle-anzeigen")
 
     @Test fun fortsetzenPlaysDirectly() {
         val src = start(MediaRoute.Section(PlexSection("4", "Filme UHD", "movie")), FakeSource())
@@ -301,7 +379,7 @@ class MediaUiTest {
     @Test fun showAllRecent() {
         val src = start()
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
-        keys("D")
+        keys("D"); keys("D")
         rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
         repeat(40) { keys("R") }
         rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
@@ -309,7 +387,7 @@ class MediaUiTest {
         rule.onNodeWithText("Alle anzeigen").assertExists()
         keys("OK")
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
-        assertTrue("Raster neueste zuerst: ${src.calls}", src.calls.any { it.startsWith("page 0 addedAt:desc") })
+        assertTrue("Raster neueste zuerst: ${src.calls}", src.calls.any { it.startsWith("page 0 addedAt:desc") || it.startsWith("page 0 episode.addedAt:desc") })
         rule.onNodeWithText("Neu hinzugefügt").assertDoesNotExist()
         shot("72-alle-anzeigen-raster")
         keys("BACK")
@@ -439,10 +517,57 @@ class MediaUiTest {
         assertTrue("OK verlässt die Mediatheken", closed == 1)
     }
 
+    @Test fun markWatchedShowsAtOnce() {
+        val src = start()
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+        keys("D"); rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("D"); rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        fun focusedWatched() = rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasContentDescription("Gesehen", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        repeat(4) { if (focusedWatched()) keys("R") }
+        assertTrue("ungesehene Kachel gewählt", !focusedWatched())
+        val before = rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Gesehen"), useUnmergedTree = true).fetchSemanticsNodes().size
+        rule.onRoot().performKeyInput {
+            keyDown(androidx.compose.ui.input.key.Key.DirectionCenter); advanceEventTime(1100); keyUp(androidx.compose.ui.input.key.Key.DirectionCenter)
+        }
+        rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+        repeat(6) {
+            if (rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Als gesehen markieren")).fetchSemanticsNodes().isEmpty()) keys("D")
+        }
+        keys("OK")
+        rule.mainClock.advanceTimeBy(300); rule.waitForIdle()
+        assertTrue(src.calls.any { it.startsWith("watched ") && it.endsWith(" true") })
+        // Ohne Neuladen: das Häkchen ist sofort da
+        val after = rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Gesehen"), useUnmergedTree = true).fetchSemanticsNodes().size
+        assertTrue("Häkchen sofort: vorher $before, nachher $after", after > before)
+        assertTrue("gewählte Kachel jetzt gesehen", focusedWatched())
+        shot("82-gesehen-sofort")
+    }
+
+    @Test fun itemMenuTranslated() {
+        start()
+        I18n.choose("en")
+        try {
+            rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
+            keys("D"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+            rule.onRoot().performKeyInput {
+                keyDown(androidx.compose.ui.input.key.Key.DirectionCenter); advanceEventTime(1100); keyUp(androidx.compose.ui.input.key.Key.DirectionCenter)
+            }
+            rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
+            rule.onNodeWithText("Watch").assertExists()
+            rule.onNodeWithText("Mark as unwatched").assertExists()
+            rule.onNodeWithText("File info").assertExists()
+            shot("83-menue-englisch")
+            I18n.choose("pl"); rule.mainClock.advanceTimeBy(300); rule.waitForIdle()
+            rule.onNodeWithText("Oznacz jako nieobejrzane").assertExists()
+            shot("84-menue-polnisch")
+        } finally { I18n.choose("de") }
+    }
+
     @Test fun unwatchedLeavesContinueRow() {
         val src = start()
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         val first = kotlinx.coroutines.runBlocking { src.continueWatching().first() }
+        keys("D"); rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
         fun focusedKey() = rule.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().single().boundsInRoot
         val tileBefore = focusedKey()
         rule.onRoot().performKeyInput {
@@ -450,7 +575,7 @@ class MediaUiTest {
         }
         rule.mainClock.advanceTimeBy(800); rule.waitForIdle()
         repeat(6) {
-            if (rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Als nicht angesehen markieren")).fetchSemanticsNodes().isEmpty()) keys("D")
+            if (rule.onAllNodes(androidx.compose.ui.test.isFocused() and androidx.compose.ui.test.hasText("Als ungesehen markieren")).fetchSemanticsNodes().isEmpty()) keys("D")
         }
         keys("OK")
         // Ohne Neuladen der Seite: nach einem kurzen Moment ist die Kachel weg
@@ -504,6 +629,28 @@ class MediaUiTest {
         shot("72-staffeln-ende")
     }
 
+    private fun trailerMenu(withPlex: Boolean, name: String) {
+        val src = FakeSource().apply { trailers = withPlex }
+        start(MediaRoute.Section(PlexSection("2", "Filme UHD", "movie")), src)
+        rule.mainClock.advanceTimeBy(1200); rule.waitForIdle()
+        keys("D", "D")
+        rule.mainClock.advanceTimeBy(900); rule.waitForIdle()
+        rule.onRoot().performKeyInput {
+            keyDown(androidx.compose.ui.input.key.Key.DirectionCenter); advanceEventTime(2100); keyUp(androidx.compose.ui.input.key.Key.DirectionCenter)
+        }
+        rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        keys("D"); rule.mainClock.advanceTimeBy(300); rule.waitForIdle()
+        shot("$name-a-menue")
+        keys("OK"); rule.mainClock.advanceTimeBy(600); rule.waitForIdle()
+        shot("$name-b-auswahl")
+        rule.onNodeWithText("YouTube").assertExists()
+        if (withPlex) rule.onNodeWithText("Plex-Trailer").assertExists() else rule.onNodeWithText("Plex-Trailer").assertDoesNotExist()
+        keys("BACK"); rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
+        rule.onNodeWithText("Trailer").assertExists()
+    }
+    @Test fun trailerMenuPlex() = trailerMenu(true, "96-trailer-plex")
+    @Test fun trailerMenuOhne() = trailerMenu(false, "97-trailer-ohne")
+
     @Test fun longPressMarkSeasonNoCrash() {
         val src = FakeSource()
         start(MediaRoute.Section(PlexSection("1", "Serien", "show")), src)
@@ -514,8 +661,8 @@ class MediaUiTest {
             keyDown(androidx.compose.ui.input.key.Key.DirectionCenter); advanceEventTime(2100); keyUp(androidx.compose.ui.input.key.Key.DirectionCenter)
         }
         rule.mainClock.advanceTimeBy(400); rule.waitForIdle()
-        // „Als … markieren“ ist die dritte Zeile (Ansehen, Watchlist, markieren)
-        keys("D", "D", "OK")
+        // „Als … markieren“ ist die vierte Zeile (Ansehen, Trailer, Watchlist, markieren)
+        keys("D", "D", "D", "OK")
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         assertTrue("Markieren soll an Plex gehen: ${src.calls}", src.calls.any { it.startsWith("watched ") })
         // Danach dürfen Tasten nicht abstürzen
