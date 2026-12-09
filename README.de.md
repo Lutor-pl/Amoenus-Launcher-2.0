@@ -2,7 +2,7 @@
 
 🇬🇧 [English version](README.md)
 
-![Amoenus Launcher – Demo: Weiterschauen, Neu bei Plex, Einstellungen und Hintergrundbild-Auswahl im Mattglas](screenshots/demo.gif)
+![Amoenus Launcher – Startseite mit Neu bei Plex, Wetter und Favoritenleiste](screenshots/01-home.jpg)
 
 **Amoenus** (lateinisch für „lieblich, anmutig“) ist ein schlanker, moderner Launcher für Android TV, geschrieben in Kotlin mit Jetpack Compose for TV. Der Schwerpunkt liegt auf der **Integration mit deinem eigenen Plex-Server**: Weiterschauen, neue Filme und neue Serien erscheinen groß auf der Startseite. Seit **Version 2.0** bringt Amoenus eigene **Mediatheken mit eingebautem Player** mit – deine Plex-Bibliotheken im Amoenus-Design, ohne Umweg über die Plex-App. Dazu kommen Benutzerprofile für die ganze Familie, eine frei einstellbare Favoritenleiste, Wetter, eigene Hintergrundbilder und Fenster aus Mattglas. Der Launcher ist schnell und sparsam und ersetzt auf Wunsch den Original-Launcher komplett.
 
@@ -101,42 +101,24 @@ Die Bilder der Mediatheken stammen aus den automatischen Tests – mit Platzhalt
 |---|---|
 | ![Server](screenshots/v2/27-server.jpg) | ![Launcher](screenshots/v2/28-launcher-continue.jpg) |
 
-### Startseite & Plex
-| Neu bei Plex | Startseite |
-|---|---|
-| ![Neu bei Plex](screenshots/01-home.jpg) | ![Startseite](screenshots/02-home-2.jpg) |
-
-### Alle Apps
-| Raster | Liste mit Favoriten und ausgeblendeten Apps |
-|---|---|
-| ![Alle Apps](screenshots/03-all-apps.jpg) | ![Alle Apps als Liste](screenshots/04-all-apps-list.jpg) |
-
 ### Einstellungen im Mattglas
-| Einstellungen | Benutzer |
-|---|---|
-| ![Einstellungen](screenshots/05-settings.jpg) | ![Einstellungen – Benutzer](screenshots/06-settings-users.jpg) |
+*Alle Screenshots zeigen erfundene Titel und gemalte Bilder.*
 
-| Interface | Interface |
+| Einstellungen | Oberfläche |
 |---|---|
-| ![Interface](screenshots/07-interface.jpg) | ![Interface](screenshots/08-interface-2.jpg) |
+| ![Einstellungen](screenshots/02-settings.jpg) | ![Oberfläche](screenshots/03-interface.jpg) |
 
-| Plex-Kanäle | Statusleiste |
+| Sprache | Statusleiste |
 |---|---|
-| ![Plex-Kanäle](screenshots/09-plex-channels.jpg) | ![Statusleiste](screenshots/10-status-bar.jpg) |
+| ![Sprache](screenshots/04-language.jpg) | ![Statusleiste](screenshots/05-status-bar.jpg) |
 
-| Sprache | |
+| Plex-Kanäle | Alle Apps |
 |---|---|
-| ![Sprache](screenshots/11-language.jpg) | |
+| ![Plex-Kanäle](screenshots/06-plex-channels.jpg) | ![Alle Apps](screenshots/07-all-apps.jpg) |
 
-### Hintergrundbilder
-| Bild auswählen | Durchsuchen |
+| Hintergrundbild | Info |
 |---|---|
-| ![Bild auswählen](screenshots/12-wallpaper.jpg) | ![Durchsuchen](screenshots/13-wallpaper-browse.jpg) |
-
-### Benutzerprofile
-| Wer schaut gerade? | Benutzer anlegen |
-|---|---|
-| ![Wer schaut gerade?](screenshots/14-whos-watching.jpg) | ![Benutzer anlegen](screenshots/15-add-user.jpg) |
+| ![Hintergrundbild](screenshots/08-wallpaper.jpg) | ![Info](screenshots/09-info.jpg) |
 
 ## Bauen
 Voraussetzungen: JDK 17+, Android SDK (Platform 35).
