@@ -515,7 +515,11 @@ class MainActivity : ComponentActivity() {
     )
 
     private fun openSettings(action: String) {
-        if (!safeStart(Intent(action), toast = false)) safeStart(Intent(Settings.ACTION_SETTINGS))
+        // Manche Boxen (z. B. Mi Box) haben keine eigene Seite dafür: dann die Geräteeinstellungen öffnen
+        // („frameworkpackagestubs“ ist nur ein Platzhalter, der „keine App“ meldet)
+        val intent = Intent(action)
+        val target = intent.resolveActivity(packageManager)?.packageName
+        if (target == null || target.contains("frameworkpackagestubs") || !safeStart(intent, toast = false)) safeStart(Intent(Settings.ACTION_SETTINGS))
     }
 
     private fun safeStart(intent: Intent, toast: Boolean = true): Boolean = try {

@@ -19,8 +19,8 @@ android {
     defaultConfig {
         applicationId = "app.amoenus.launcher"
         minSdk = 21
-        targetSdk = 35
-        versionCode = 104
+        targetSdk = 36
+        versionCode = 108
         versionName = "2.0.0"
         // Nur ARM-Fernseher und -Boxen; spart rund 50 MB an mpv/FFmpeg-Bibliotheken für x86
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }

@@ -236,6 +236,10 @@ fun SettingsPanel(
                     value = Profiles.active?.firstName, chevron = true)
             }
             item { GlassRow(tr("Sprache"), { onOpen(Panel.Language) }, icon = Icons.Outlined.Language, value = I18n.name(), chevron = true) }
+            item {
+                GlassRow(tr("Home-Taste"), { onOpen(Panel.HomeButton) }, icon = Icons.Filled.Home,
+                    value = if (homeButtonReady) tr("Ein") else tr("Aus"), chevron = true)
+            }
             item { GlassDivider() }
             item { GlassRow(tr("Geräteeinstellungen"), onSystemSettings, icon = Icons.Outlined.Settings) }
             item { GlassRow(tr("Info"), { onOpen(Panel.Info) }, icon = Icons.Outlined.Info, subtitle = tr("Über Amoenus"), chevron = true) }
@@ -567,15 +571,8 @@ fun HomeButtonPanel(isDefault: Boolean, serviceOn: Boolean, onOpenAccessibility:
                 trailing = { GlassSwitch(serviceOn) },
             )
             Text(
-                tr("Manche Boxen (z. B. Xiaomi Mi Box) haben keine Seite für Bedienungshilfen. ") +
-                    tr("Dann einmalig vom Computer per ADB einschalten:"),
+                tr("Ein- und ausschalten kannst du sie jederzeit in den Geräteeinstellungen unter „Bedienungshilfen“ → „Amoenus Home-Taste“."),
                 style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, modifier = Modifier.padding(top = 6.dp),
-            )
-            Text(
-                "adb shell settings put secure enabled_accessibility_services app.amoenus.launcher/app.amoenus.launcher.HomeButtonService\n" +
-                    "adb shell settings put secure accessibility_enabled 1",
-                style = MaterialTheme.typography.bodySmall, color = Color.White,
-                modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).padding(12.dp),
             )
         }
     }
@@ -597,7 +594,7 @@ private fun HomeButtonDisclosure(onAccept: () -> Unit, onDecline: () -> Unit) {
             ).forEach { t ->
                 Text(tr(t), fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.88f), lineHeight = 15.sp, modifier = Modifier.padding(bottom = 7.dp))
             }
-            Text(tr("Nach „Zustimmen“ öffnen sich die Bedienungshilfen. Dort „Amoenus Home-Taste“ einschalten."),
+            Text(tr("Nach „Zustimmen“ öffnen sich die Einstellungen. Dort unter „Bedienungshilfen“ „Amoenus Home-Taste“ einschalten."),
                 fontSize = 9.5.sp, color = Glass.TextDim, lineHeight = 14.sp, modifier = Modifier.padding(top = 2.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 14.dp).align(Alignment.CenterHorizontally)) {
                 GlassButton(tr("Ablehnen"), onDecline)
