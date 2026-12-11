@@ -349,8 +349,16 @@ object EngineChooser {
         val mode = PlayerSettings.titleEngine(context, p.titleKey) ?: PlayerSettings.engine(context)
         val hw = videoInHardware(p)
         // Dateien: Spuren und Codecs sind vorher unbekannt – der Allesspieler mpv, außer fest Media3 gewählt
-        if (p.local) return if (mode == PlayerSettings.ENGINE_MEDIA3 || !PlayerSettings.mpvSupported) Choice(PlayerSettings.ENGINE_MEDIA3, tr("fest eingestellt"), true)
-            else Choice(PlayerSettings.ENGINE_MPV, tr("Datei"), true)
+        if (p.local) {
+            if (mode == PlayerSettings.ENGINE_MEDIA3 || !PlayerSettings.mpvSupported) return Choice(PlayerSettings.ENGINE_MEDIA3, tr("fest eingestellt"), true)
+            // AVI/DivX/Xvid: Bild per Software (wie bei Plex) – der direkte Weg über den Hardware-Decoder bleibt bei
+            // MPEG-4 Part 2 auf manchen Fernsehern schwarz
+            // Kennung „local:Quelle|Pfad“ trägt den echten Dateinamen (die Adresse kann ein Kürzel des kleinen Servers sein)
+            fun extOf(s: String) = s.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
+            val ext = listOf(extOf(p.ratingKey), extOf(p.partKey)).firstOrNull { it in setOf("avi", "divx", "xvid") }
+            if (ext != null) return Choice(PlayerSettings.ENGINE_MPV, tr("Container %s").format(ext.uppercase()), false)
+            return Choice(PlayerSettings.ENGINE_MPV, tr("Datei"), true)
+        }
         if (mode == PlayerSettings.ENGINE_MEDIA3) return Choice(mode, tr("fest eingestellt"), hw)
         if (mode == PlayerSettings.ENGINE_MPV && PlayerSettings.mpvSupported) return Choice(mode, tr("fest eingestellt"), hw)
         if (!PlayerSettings.mpvSupported) return Choice(PlayerSettings.ENGINE_MEDIA3, tr("mpv braucht Android 8"), hw)
@@ -358,6 +366,11 @@ object EngineChooser {
         val vMime = videoMime(m.videoCodec) ?: return Choice(PlayerSettings.ENGINE_MPV, tr("Bildformat %s").format(m.videoCodec?.uppercase() ?: "?"), false)
         if (vMime !in decoders) return Choice(PlayerSettings.ENGINE_MPV, tr("Bildformat %s").format(m.videoCodec?.uppercase()), false)
         if (!hw) return Choice(PlayerSettings.ENGINE_MPV, "HEVC 10 Bit", false)
+        // Xvid/DivX (MPEG-4 Part 2) und AVI: oft lückenhafte Ton-Zeitstempel – Media3 synchronisiert dann ständig neu
+        // und das Bild hakt. mpv (FFmpeg) gleicht das aus. Bild per Software: der direkte Weg über den MediaTek-Decoder
+        // bleibt bei MPEG-4 Part 2 schwarz (Sony BRAVIA), und SD-Material schafft jeder Fernseher in Software.
+        if (vMime == "video/mp4v-es") return Choice(PlayerSettings.ENGINE_MPV, tr("Bildformat %s").format("MPEG-4 (Xvid/DivX)"), false)
+        if (m.container?.lowercase() == "avi") return Choice(PlayerSettings.ENGINE_MPV, tr("Container %s").format("AVI"), false)
         val audio = m.audio.firstOrNull { it.selected } ?: m.audio.firstOrNull { it.default } ?: m.audio.firstOrNull()
         if (!audioOk(audio?.codec)) return Choice(PlayerSettings.ENGINE_MPV, tr("Ton %s").format(codecName(audio?.codec) ?: "?"))
         val sub = m.subtitles.firstOrNull { it.selected }

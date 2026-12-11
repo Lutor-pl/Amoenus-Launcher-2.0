@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.material.icons.outlined.Lock
@@ -131,7 +132,8 @@ private fun SetPage(title: String, subtitle: String? = null, focusKey: Any? = nu
         Column(Modifier.fillMaxSize()
             .focusProperties { @Suppress("DEPRECATION") enter = { restore.focus.target } }
             .onFocusChanged { inside = it.hasFocus; if (it.hasFocus && !headerFocused) settled = true }
-            .onPreviewKeyEvent { e -> panelArrows(e, inside, back) }
+            // Erst nach den Zeilen: Zeilen mit ◀ ▶-Wert (z. B. Mbit/s im Fernzugriff) bekommen die Pfeile zuerst
+            .onKeyEvent { e -> panelArrows(e, inside, back) }
             .trapFocus()) {
             FrostTitle(title, Modifier.focusProperties { canFocus = !settled }.focusRequester(header)
                 .onFocusChanged { headerFocused = it.isFocused }.focusable(), leading = {
@@ -529,7 +531,7 @@ private fun ServerDashboardPage(env: MediaEnv, id: String) {
     Box(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 24.dp))) {
         // Im Seitenfenster bleiben alle Richtungen im Fenster (Zurück-Taste führt eine Ebene hoch)
         Column(Modifier.fillMaxSize().onFocusChanged { inside = it.hasFocus }
-            .onPreviewKeyEvent { e -> embedded && panelArrows(e, inside, back) }
+            .onKeyEvent { e -> embedded && panelArrows(e, inside, back) }
             .then(if (embedded) Modifier.trapFocus() else Modifier.clip(RoundedCornerShape(20.dp))
             .frosted(RoundedCornerShape(24.dp)).trapFocus().padding(18.dp))) {
             // Schmal wie die anderen Fenster: Kopf, Auslastung und Wiedergaben untereinander, alles scrollt mit
