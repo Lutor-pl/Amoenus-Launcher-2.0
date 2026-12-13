@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
 
         // Oberfläche als Funktion: im Hintergrund wird sie ganz abgebaut (gibt Grafikspeicher frei) und bei der Rückkehr neu aufgebaut
         showUi = { setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = darkColorScheme()) { FigtreeText {
                 CompositionLocalProvider(
                     LocalArtworkEnabled provides artworkEnabled.value,
                     LocalArtworkSource provides source,
@@ -192,11 +192,11 @@ class MainActivity : ComponentActivity() {
                         // Solange ein Fenster offen ist, kann die Auswahl die Startseite nicht betreten
                         val windowOpen = panel != Panel.None || menuApp != null || !Profiles.welcomeDone ||
                             (pickerVisible.value && Profiles.enabled) || pinCheckFor != null || pinSetFor != null
-                        // Mattglas: Startseite alle 1,5 s klein abfotografieren, solange kein Fenster darüber liegt
+                        // Hintergrund für „Alle Apps“ und „Bild auswählen“: Startseite alle 3 s klein abfotografieren, solange kein Fenster darüber liegt
                         val captureAllowed by rememberUpdatedState(panel == Panel.None && menuApp == null && pinCheckFor == null && pinSetFor == null && !createFromPicker)
                         LaunchedEffect(Unit) {
                             while (true) {
-                                delay(1500)
+                                delay(3000)
                                 if (captureAllowed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) Backdrop.capture(this@MainActivity)
                             }
                         }
@@ -242,6 +242,7 @@ class MainActivity : ComponentActivity() {
                                 onOpen = { if (it == Panel.Apps) appsTab = AppsTab.All; panel = it },
                                 onSystemSettings = { openSettings(Settings.ACTION_SETTINGS) },
                             )
+                            Panel.System -> SystemPanel(isDefault || serviceOn, onOpen = { panel = it }, onSystemSettings = { openSettings(Settings.ACTION_SETTINGS) })
                             Panel.Language -> LanguagePanel()
                             Panel.Interface -> InterfacePanel(state) { panel = it }
                             Panel.InterfaceApps -> InterfaceAppsPanel(state, plex, onConnectFor = { plexToggle = it; panel = Panel.PlexConnect }, onOpen = { panel = it })
@@ -351,7 +352,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
-            }
+            } }
         } }
         showUi()
     }

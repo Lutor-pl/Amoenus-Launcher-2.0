@@ -20,7 +20,9 @@
 - **Clean tiles** without captions, progress is shown as a bar above the row; titles only in the library grid
 - **Library grid** with sorting, "Unwatched", categories and an **alphabet bar** on the right to jump
 - **Detail page:** play/resume, from the start, watched/unwatched, watchlist, seasons and episodes, similar movies
-- **Built-in player** (mpv and Media3): Direct Play first, audio passthrough to AV receivers, chapters, skip intro, next episode, aspect ratio and zoom, quality menu, data-flow display
+- **Built-in player** (mpv and Media3): Direct Play first, audio passthrough to AV receivers (Dolby Digital, Dolby Digital+ incl. Atmos, DTS – depending on what the TV and receiver accept), chapters, skip intro, next episode (icon visible during the whole episode), aspect ratio and zoom, quality menu, data-flow display
+- **Automatic decoder per device:** "Android player + time repair", "Chip with mpv" or "Software with mpv" is chosen to fit the TV and the file (e.g. Xvid/AVI, Dolby TrueHD). A manual choice can be remembered per movie, per show or per folder
+- **Limited buffer:** at most one minute or 150 MB, whichever comes first – enough for demanding 4K films without filling the memory of small TV boxes
 - **Profile in the side menu:** switch Plex Home profiles, **server** with CPU, memory, bandwidth and current streams, video and audio, remote access with speed test
 - Smoked-glass windows, custom menu icons, tiles with the same glow as the favorites bar
 - Separate process for libraries and player – the launcher stays light
@@ -69,10 +71,10 @@
 - **Wallpapers:** 8 built-in ones (Northern lights, Sunset, Ocean, Forest, Lavender, Midnight, Embers, Glacier) or **your own photos**: import, select and delete them from the TV's internal storage
 
 ### System
-- **Languages:** German, English, Polish, Italian, French, Spanish
-- Quick access to the TV settings
+- **Languages:** German, English, Polish, Italian, French, Spanish, Dutch, Portuguese, Turkish, Czech – or **"Like TV"** to follow the TV's language
+- **System and Home button** menu: Home button status (check mark) and quick access to the TV settings
 - **Info page** (Settings → Info): what Amoenus can do. Amoenus is free and stays free.
-- **Home button:** a dedicated accessibility service "Amoenus Home button" for devices without a launcher picker
+- **Home button:** a dedicated accessibility service "Amoenus Home button" for devices without a launcher picker. If Amoenus is already the default launcher, the service ignores all keys; otherwise volume keys pass straight through, so holding Volume +/– changes the volume continuously
 - Lightweight: the launcher itself is small; the APK (about 25 MB) is almost entirely the player core. Images are released 30 s after the launcher goes to the background; own photos are scaled down to 1920 × 1080 on import
 
 ## Screenshots

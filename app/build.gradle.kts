@@ -20,7 +20,7 @@ android {
         applicationId = "app.amoenus.launcher"
         minSdk = 21
         targetSdk = 36
-        versionCode = 110
+        versionCode = 142
         versionName = "2.0.0"
         // Nur ARM-Fernseher und -Boxen; spart rund 50 MB an mpv/FFmpeg-Bibliotheken für x86
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
@@ -34,6 +34,9 @@ android {
             keyPassword = keystoreProps.getProperty("keyPassword")
         }
     }
+
+    // Schrift Figtree liegt in einem eigenen Ordner, den auch Play Me mitbenutzt
+    sourceSets["main"].res.srcDirs("src/main/res", "src/main/res-fonts")
 
     buildTypes {
         release {

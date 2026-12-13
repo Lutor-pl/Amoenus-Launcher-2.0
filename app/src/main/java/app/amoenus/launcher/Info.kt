@@ -54,7 +54,7 @@ fun InfoPanel(versionName: String) {
                             "Eigene Fotos als Hintergrund (TV oder USB)",
                             "Wetter für heute und morgen",
                             "Eingänge wie HDMI und Antenne",
-                            "Sechs Sprachen · ohne Werbung, ohne Datensammeln",
+                            "Zehn Sprachen · ohne Werbung, ohne Datensammeln",
                         ).forEach { f ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(5.dp).clip(CircleShape).background(Glass.Accent))

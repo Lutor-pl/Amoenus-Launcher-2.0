@@ -20,7 +20,9 @@
 - **Nackte Kacheln** ohne Beschriftung, der Fortschritt steht als Balken über der Reihe; Titel nur im Mediathek-Raster
 - **Mediathek-Raster** mit Sortierung, „Ungesehen“, Kategorien und **Buchstaben-Leiste** rechts zum Springen
 - **Detailseite:** Abspielen/Fortsetzen, Von vorne, Gesehen/Ungesehen, Watchlist, Staffeln und Folgen, ähnliche Filme
-- **Eingebauter Player** (mpv und Media3): Direct Play zuerst, Ton durchreichen an AV-Receiver, Kapitel, Vorspann überspringen, nächste Folge, Bildformat und Zoom, Qualitätsmenü, Anzeige des Datenflusses
+- **Eingebauter Player** (mpv und Media3): Direct Play zuerst, Ton durchreichen an AV-Receiver (Dolby Digital, Dolby Digital+ mit Atmos, DTS – je nachdem, was Fernseher und Receiver annehmen), Kapitel, Vorspann überspringen, nächste Folge (Symbol die ganze Folge sichtbar), Bildformat und Zoom, Qualitätsmenü, Anzeige des Datenflusses
+- **Automatischer Decoder je Gerät:** „Android-Player + Zeitreparatur“, „Chip mit mpv“ oder „Software mit mpv“ wird passend zu Fernseher und Datei gewählt (z. B. Xvid/AVI, Dolby TrueHD). Eine eigene Wahl lässt sich je Film, Serie oder Ordner merken
+- **Begrenzter Puffer:** höchstens eine Minute oder 150 MB, je nachdem, was zuerst erreicht wird – genug für anspruchsvolle 4K-Filme, ohne den Speicher kleiner TV-Boxen zu füllen
 - **Profil im Seitenmenü:** Plex-Home-Profil wechseln, **Server** mit CPU, Arbeitsspeicher, Bandbreite und laufenden Wiedergaben, Video und Audio, Fernzugriff mit Messung
 - Rauchglas-Fenster, eigene Menü-Symbole, Kacheln mit Glühen wie in der Favoritenleiste
 - Eigener Prozess für Mediatheken und Player – der Launcher bleibt schlank
@@ -69,10 +71,10 @@
 - **Hintergrundbilder:** 8 eingebaute (Nordlicht, Sonnenuntergang, Ozean, Wald, Lavendel, Mitternacht, Glut, Gletscher) oder **eigene Fotos** aus dem internen Speicher des Fernsehers importieren, auswählen und löschen
 
 ### System
-- **Sprachen:** Deutsch, Englisch, Polnisch, Italienisch, Französisch, Spanisch
-- Direkter Weg zu den TV-Einstellungen
+- **Sprachen:** Deutsch, Englisch, Polnisch, Italienisch, Französisch, Spanisch, Niederländisch, Portugiesisch, Türkisch, Tschechisch – oder **„Wie Fernseher“**, dann folgt Amoenus der Sprache des Fernsehers
+- Menü **„System und Home-Taste“**: Stand der Home-Taste (Häkchen) und direkter Weg zu den TV-Einstellungen
 - **Info-Seite** (Einstellungen → Info): was Amoenus kann. Amoenus ist kostenlos und bleibt es auch.
-- **Home-Taste:** eigene Bedienungshilfe „Amoenus Home-Taste“ für Geräte ohne Launcher-Auswahl
+- **Home-Taste:** eigene Bedienungshilfe „Amoenus Home-Taste“ für Geräte ohne Launcher-Auswahl. Ist Amoenus schon Standard-Launcher, beachtet der Dienst keine Tasten; sonst gehen die Lautstärketasten direkt durch, Gedrückthalten von Lauter/Leiser regelt also fortlaufend
 - Sparsam: der Launcher selbst ist klein; die APK (etwa 25 MB) besteht fast nur aus dem Player-Kern. Bilder werden 30 s nach dem Wechsel in den Hintergrund freigegeben, eigene Fotos beim Import auf 1920 × 1080 verkleinert
 
 ## Screenshots

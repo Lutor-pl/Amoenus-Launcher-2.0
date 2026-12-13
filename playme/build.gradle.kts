@@ -20,11 +20,14 @@ android {
         applicationId = "app.amoenus.playme"
         minSdk = 24
         targetSdk = 36
-        versionCode = 56
-        versionName = "1.0.55"
+        versionCode = 69
+        versionName = "1.0.67"
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
     sourceSets["main"].java.srcDirs("src/main/java", "../app/src/main/java")
+    // Schrift Figtree (und ihre Lizenz) wie im Launcher
+    sourceSets["main"].res.srcDirs("src/main/res", "../app/src/main/res-fonts")
+    sourceSets["main"].assets.srcDirs("src/main/assets", "../app/src/main/assets")
 
     signingConfigs {
         if (keystoreProps.isNotEmpty()) create("release") {
