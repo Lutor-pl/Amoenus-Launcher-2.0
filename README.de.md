@@ -4,7 +4,7 @@
 
 ![Amoenus Launcher – Startseite mit Neu bei Plex, Wetter und Favoritenleiste](screenshots/01-home.jpg)
 
-**Amoenus** (lateinisch für „lieblich, anmutig“) ist ein schlanker, moderner Launcher für Android TV, geschrieben in Kotlin mit Jetpack Compose for TV. Der Schwerpunkt liegt auf der **Integration mit deinem eigenen Plex-Server**: Weiterschauen, neue Filme und neue Serien erscheinen groß auf der Startseite. Seit **Version 2.0** bringt Amoenus eigene **Mediatheken mit eingebautem Player** mit – deine Plex-Bibliotheken im Amoenus-Design, ohne Umweg über die Plex-App. Dazu kommen Benutzerprofile für die ganze Familie, eine frei einstellbare Favoritenleiste, Wetter, eigene Hintergrundbilder und Fenster aus Mattglas. Der Launcher ist schnell und sparsam und ersetzt auf Wunsch den Original-Launcher komplett.
+**Amoenus** (lateinisch für „lieblich, anmutig“) ist ein schlanker, moderner Launcher für Android TV, geschrieben in Kotlin mit Jetpack Compose for TV. Der Schwerpunkt liegt auf der **Integration mit deinem eigenen Plex-Server**: Weiterschauen, neue Filme und neue Serien erscheinen groß auf der Startseite. Seit **Version 2.0** bringt Amoenus eigene **Mediatheken mit eingebautem Player** mit – deine Plex-Bibliotheken im Amoenus-Design, ohne Umweg über die Plex-App. Dazu kommen Benutzerprofile für die ganze Familie, eine frei einstellbare Favoritenleiste, Wetter, eigene Hintergrundbilder und ruhige dunkle Fenster mit Gold-Akzenten. Der Launcher ist schnell und sparsam und ersetzt auf Wunsch den Original-Launcher komplett.
 
 **Getestet auf:**
 - **Philips UHD Android TV (2021/22), Android 11:** läuft dort als Haupt-Launcher, ganz ohne den Original-Launcher (siehe [Original-Launcher deaktivieren](#original-launcher-deaktivieren-philips-tv))
@@ -24,7 +24,7 @@
 - **Automatischer Decoder je Gerät:** „Android-Player + Zeitreparatur“, „Chip mit mpv“ oder „Software mit mpv“ wird passend zu Fernseher und Datei gewählt (z. B. Xvid/AVI, Dolby TrueHD). Eine eigene Wahl lässt sich je Film, Serie oder Ordner merken
 - **Begrenzter Puffer:** höchstens eine Minute oder 150 MB, je nachdem, was zuerst erreicht wird – genug für anspruchsvolle 4K-Filme, ohne den Speicher kleiner TV-Boxen zu füllen
 - **Profil im Seitenmenü:** Plex-Home-Profil wechseln, **Server** mit CPU, Arbeitsspeicher, Bandbreite und laufenden Wiedergaben, Video und Audio, Fernzugriff mit Messung
-- Rauchglas-Fenster, eigene Menü-Symbole, Kacheln mit Glühen wie in der Favoritenleiste
+- Dunkle Fenster, eigene Menü-Symbole mit kleinen Gold-Akzenten, Kacheln mit Glühen wie in der Favoritenleiste
 - Eigener Prozess für Mediatheken und Player – der Launcher bleibt schlank
 
 ### Plex-Integration
@@ -65,7 +65,7 @@
 - Liste der ausgeblendeten Apps zum Wiedereinblenden
 
 ### Aussehen
-- **Mattglas:** Alle Fenster (Einstellungen, Eingänge, Alle Apps, Hintergrundbild-Auswahl, Dialoge) sind aus Mattglas – die Startseite scheint weich verschwommen durch. Funktioniert auf jedem Android TV, auch mit Android 9 bis 11 ohne Live-Unschärfe.
+- **Dunkle Fenster:** Alle Fenster (Einstellungen, Eingänge, Alle Apps, Hintergrundbild-Auswahl, Dialoge) haben ein ruhiges dunkles Design mit goldenen Häkchen und kleinen Gold-Akzenten an den Symbolen. Sieht auf jedem Android TV gleich aus, auch mit Android 9 bis 11.
 - **Apps-Design:** originale App-Farben oder **Monochrome Apps** (weiße Kacheln, dunkle Logos)
 - **Lupe:** App-Kacheln wölben sich beim Auswählen
 - **Hintergrundbilder:** 8 eingebaute (Nordlicht, Sonnenuntergang, Ozean, Wald, Lavendel, Mitternacht, Glut, Gletscher) oder **eigene Fotos** aus dem internen Speicher des Fernsehers importieren, auswählen und löschen
@@ -103,7 +103,7 @@ Die Bilder der Mediatheken stammen aus den automatischen Tests – mit Platzhalt
 |---|---|
 | ![Server](screenshots/v2/27-server.jpg) | ![Launcher](screenshots/v2/28-launcher-continue.jpg) |
 
-### Einstellungen im Mattglas
+### Einstellungen
 *Alle Screenshots zeigen erfundene Titel und gemalte Bilder.*
 
 | Einstellungen | Oberfläche |

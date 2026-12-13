@@ -4,7 +4,7 @@
 
 ![Amoenus Launcher – home screen with New on Plex, weather and favorites bar](screenshots/01-home.jpg)
 
-**Amoenus** (Latin for "lovely, graceful") is a lightweight, modern launcher for Android TV, written in Kotlin with Jetpack Compose for TV. Its main focus is **integration with your own Plex server**: Continue watching, new movies and new shows appear large on the home screen. Since **version 2.0** Amoenus comes with its own **media libraries and a built-in player** – your Plex libraries in the Amoenus look, without going through the Plex app. On top of that you get user profiles for the whole family, a customizable favorites bar, weather, your own wallpapers and windows in frosted glass. The launcher is fast and light, and can fully replace the stock launcher if you want.
+**Amoenus** (Latin for "lovely, graceful") is a lightweight, modern launcher for Android TV, written in Kotlin with Jetpack Compose for TV. Its main focus is **integration with your own Plex server**: Continue watching, new movies and new shows appear large on the home screen. Since **version 2.0** Amoenus comes with its own **media libraries and a built-in player** – your Plex libraries in the Amoenus look, without going through the Plex app. On top of that you get user profiles for the whole family, a customizable favorites bar, weather, your own wallpapers and calm dark windows with gold accents. The launcher is fast and light, and can fully replace the stock launcher if you want.
 
 **Tested on:**
 - **Philips UHD Android TV (2021/22), Android 11:** runs as the main launcher, with the stock launcher disabled (see [Disabling the stock launcher](#disabling-the-stock-launcher-philips-tv))
@@ -24,7 +24,7 @@
 - **Automatic decoder per device:** "Android player + time repair", "Chip with mpv" or "Software with mpv" is chosen to fit the TV and the file (e.g. Xvid/AVI, Dolby TrueHD). A manual choice can be remembered per movie, per show or per folder
 - **Limited buffer:** at most one minute or 150 MB, whichever comes first – enough for demanding 4K films without filling the memory of small TV boxes
 - **Profile in the side menu:** switch Plex Home profiles, **server** with CPU, memory, bandwidth and current streams, video and audio, remote access with speed test
-- Smoked-glass windows, custom menu icons, tiles with the same glow as the favorites bar
+- Dark windows, custom menu icons with small gold accents, tiles with the same glow as the favorites bar
 - Separate process for libraries and player – the launcher stays light
 
 ### Plex integration
@@ -65,7 +65,7 @@
 - List of hidden apps to show them again
 
 ### Look & feel
-- **Frosted glass:** all windows (settings, inputs, all apps, wallpaper picker, dialogs) are frosted glass – the home screen shines through softly blurred. Works on every Android TV, including Android 9 to 11 without live blur.
+- **Dark windows:** all windows (settings, inputs, all apps, wallpaper picker, dialogs) share a calm dark design with gold check marks and small gold accents on the icons. Works the same on every Android TV, including Android 9 to 11.
 - **App design:** original app colors or **Monochrome apps** (white tiles, dark logos)
 - **Magnifier:** app tiles bulge when selected
 - **Wallpapers:** 8 built-in ones (Northern lights, Sunset, Ocean, Forest, Lavender, Midnight, Embers, Glacier) or **your own photos**: import, select and delete them from the TV's internal storage
@@ -103,7 +103,7 @@ The library screenshots come from the automated tests – with placeholders inst
 |---|---|
 | ![Server](screenshots/v2/27-server.jpg) | ![Launcher](screenshots/v2/28-launcher-continue.jpg) |
 
-### Settings in frosted glass
+### Settings
 *All screenshots show invented titles and painted pictures.*
 
 | Settings | Interface |
