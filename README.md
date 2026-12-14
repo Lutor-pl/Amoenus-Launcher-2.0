@@ -22,6 +22,7 @@
 - **Detail page:** play/resume, from the start, watched/unwatched, watchlist, seasons and episodes, similar movies
 - **Built-in player** (mpv and Media3): Direct Play first, audio passthrough to AV receivers (Dolby Digital, Dolby Digital+ incl. Atmos, DTS – depending on what the TV and receiver accept), chapters, skip intro, next episode (icon visible during the whole episode), aspect ratio and zoom, quality menu, data-flow display
 - **Automatic decoder per device:** "Android player + time repair", "Chip with mpv" or "Software with mpv" is chosen to fit the TV and the file (e.g. Xvid/AVI, Dolby TrueHD). A manual choice can be remembered per movie, per show or per folder
+- **Icons in the bar:** optional icons on the left above the progress bar for display mode, picture, data flow, test display and decoder (Settings → "Icons in the bar"); the data-flow window sits at the bottom right
 - **Limited buffer:** at most one minute or 150 MB, whichever comes first – enough for demanding 4K films without filling the memory of small TV boxes
 - **Profile in the side menu:** switch Plex Home profiles, **server** with CPU, memory, bandwidth and current streams, video and audio, remote access with speed test
 - Dark windows, custom menu icons with small gold accents, tiles with the same glow as the favorites bar

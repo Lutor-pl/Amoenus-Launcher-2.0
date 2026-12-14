@@ -22,6 +22,7 @@
 - **Detailseite:** Abspielen/Fortsetzen, Von vorne, Gesehen/Ungesehen, Watchlist, Staffeln und Folgen, ähnliche Filme
 - **Eingebauter Player** (mpv und Media3): Direct Play zuerst, Ton durchreichen an AV-Receiver (Dolby Digital, Dolby Digital+ mit Atmos, DTS – je nachdem, was Fernseher und Receiver annehmen), Kapitel, Vorspann überspringen, nächste Folge (Symbol die ganze Folge sichtbar), Bildformat und Zoom, Qualitätsmenü, Anzeige des Datenflusses
 - **Automatischer Decoder je Gerät:** „Android-Player + Zeitreparatur“, „Chip mit mpv“ oder „Software mit mpv“ wird passend zu Fernseher und Datei gewählt (z. B. Xvid/AVI, Dolby TrueHD). Eine eigene Wahl lässt sich je Film, Serie oder Ordner merken
+- **Symbole in der Leiste:** wählbare Symbole links über dem Fortschritt für Anzeigemodus, Bild, Datenfluss, Testanzeige und Decoder (Einstellungen → „Symbole in der Leiste“); das Datenfluss-Fenster sitzt unten rechts
 - **Begrenzter Puffer:** höchstens eine Minute oder 150 MB, je nachdem, was zuerst erreicht wird – genug für anspruchsvolle 4K-Filme, ohne den Speicher kleiner TV-Boxen zu füllen
 - **Profil im Seitenmenü:** Plex-Home-Profil wechseln, **Server** mit CPU, Arbeitsspeicher, Bandbreite und laufenden Wiedergaben, Video und Audio, Fernzugriff mit Messung
 - Dunkle Fenster, eigene Menü-Symbole mit kleinen Gold-Akzenten, Kacheln mit Glühen wie in der Favoritenleiste
