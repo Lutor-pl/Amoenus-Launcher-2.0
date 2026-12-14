@@ -551,7 +551,8 @@ class PlexEngine(private val context: Context) {
         // Online-Extras (Trailer mit Plex Pass) liegen bei Plex selbst, nicht auf dem eigenen Server
         p.partKey.startsWith("http") -> p.partKey + if (runCatching { URL(p.partKey).host.endsWith(".plex.tv") }.getOrDefault(false))
             (if ('?' in p.partKey) "&" else "?") + "X-Plex-Token=${enc(accessToken)}" else ""
-        else -> "$serverUrl${p.partKey}?X-Plex-Token=${enc(accessToken)}"
+        // Trailer-Dateien (/services/iva/…) haben schon eigene Parameter – dann mit „&“ anhängen
+        else -> "$serverUrl${p.partKey}${if ('?' in p.partKey) '&' else '?'}X-Plex-Token=${enc(accessToken)}"
     }
 
     /**
