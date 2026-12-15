@@ -80,7 +80,7 @@
 
 ## Vorschau zum Ausprobieren
 
-[`vorschau/index.html`](vorschau/index.html) ist eine kleine bedienbare Vorschau des Launchers (Startseite, Einstellungen, Kino-Amoenus-Mediathek, Detailseite und Player). Herunterladen und in einem beliebigen Browser öffnen – Pfeiltasten, Enter und Esc, am Handy antippen. Alle Inhalte sind erfunden.
+**[Direkt im Browser ausprobieren →](https://lutor-pl.github.io/Amoenus-Launcher-2.0/vorschau/)** – eine kleine bedienbare Vorschau des Launchers (Startseite, Einstellungen, Kino-Amoenus-Mediathek, Detailseite und Player). Pfeiltasten, Enter und Esc, am Handy antippen. Quelle: [`vorschau/index.html`](vorschau/index.html). Alle Inhalte sind erfunden.
 
 ## Screenshots
 Die Screenshots zeigen die deutsche Oberfläche (Profilseiten auf Englisch).

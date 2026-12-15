@@ -80,7 +80,7 @@
 
 ## Interactive preview
 
-[`vorschau/index.html`](vorschau/index.html) is a small interactive preview of the launcher (home screen, settings, Kino Amoenus library, detail page and player). Download it and open it in any browser – arrow keys, Enter and Esc, or tap on a phone. All content is invented.
+**[Try it in your browser →](https://lutor-pl.github.io/Amoenus-Launcher-2.0/vorschau/)** – a small interactive preview of the launcher (home screen, settings, Kino Amoenus library, detail page and player). Arrow keys, Enter and Esc, or tap on a phone. Source: [`vorschau/index.html`](vorschau/index.html). All content is invented.
 
 ## Screenshots
 The screenshots show the German interface (profile screens in English).
