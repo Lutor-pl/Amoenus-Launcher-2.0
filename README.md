@@ -78,6 +78,10 @@
 - **Home button:** a dedicated accessibility service "Amoenus Home button" for devices without a launcher picker. If Amoenus is already the default launcher, the service ignores all keys; otherwise volume keys pass straight through, so holding Volume +/– changes the volume continuously
 - Lightweight: the launcher itself is small; the APK (about 25 MB) is almost entirely the player core. Images are released 30 s after the launcher goes to the background; own photos are scaled down to 1920 × 1080 on import
 
+## Interactive preview
+
+[`vorschau/index.html`](vorschau/index.html) is a small interactive preview of the launcher (home screen, settings, Kino Amoenus library, detail page and player). Download it and open it in any browser – arrow keys, Enter and Esc, or tap on a phone. All content is invented.
+
 ## Screenshots
 The screenshots show the German interface (profile screens in English).
 

@@ -78,6 +78,10 @@
 - **Home-Taste:** eigene Bedienungshilfe „Amoenus Home-Taste“ für Geräte ohne Launcher-Auswahl. Ist Amoenus schon Standard-Launcher, beachtet der Dienst keine Tasten; sonst gehen die Lautstärketasten direkt durch, Gedrückthalten von Lauter/Leiser regelt also fortlaufend
 - Sparsam: der Launcher selbst ist klein; die APK (etwa 25 MB) besteht fast nur aus dem Player-Kern. Bilder werden 30 s nach dem Wechsel in den Hintergrund freigegeben, eigene Fotos beim Import auf 1920 × 1080 verkleinert
 
+## Vorschau zum Ausprobieren
+
+[`vorschau/index.html`](vorschau/index.html) ist eine kleine bedienbare Vorschau des Launchers (Startseite, Einstellungen, Kino-Amoenus-Mediathek, Detailseite und Player). Herunterladen und in einem beliebigen Browser öffnen – Pfeiltasten, Enter und Esc, am Handy antippen. Alle Inhalte sind erfunden.
+
 ## Screenshots
 Die Screenshots zeigen die deutsche Oberfläche (Profilseiten auf Englisch).
 
